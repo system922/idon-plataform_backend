@@ -8,6 +8,9 @@
  *
  * Bug B: Mismo problema para la variable forge2 en HashProviderImplement.
  *
+ * Bug C: Agrega soporte para certificados FirmaSegura/ICERT-EC que no están
+ *        cubiertos por las estrategias incluidas en la librería.
+ *
  * Se ejecuta automáticamente vía "postinstall" después de npm install.
  */
 import { readFileSync, writeFileSync } from 'fs';
@@ -16,16 +19,12 @@ import path from 'path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const target = path.join(__dirname, '../node_modules/osodreamer-sri-xml-signer/dist/index.mjs');
+const firmaSeguraMarker = '// FirmaSegura certificate fallback';
+const strategyMethodPattern = /^  getStrategy\(friendlyName\) \{[\s\S]*?^  \}/m;
 
-let src;
-try {
-  src = readFileSync(target, 'utf8');
-} catch {
-  console.warn('[patch-osodreamer] No se encontró osodreamer-sri-xml-signer, saltando parche.');
-  process.exit(0);
-}
+const original = readFileSync(target, 'utf8');
 
-const patched = src
+let patched = original
   // Bug A: ForgeRsaSha1Signer — forge.md.sha1 undefined en ESM
   .replace(
     '// src/sign-xml/infrastructure/forge-rsa-sha1-signer.implementation.ts\nimport * as forge from "node-forge";',
@@ -37,9 +36,44 @@ const patched = src
     '// src/sign-xml/infrastructure/hash/hash-provider.implement.ts\nimport * as _forge2Import from "node-forge";\nvar forge2 = _forge2Import.default || _forge2Import;'
   );
 
-if (patched === src) {
+if (!patched.includes(firmaSeguraMarker)) {
+  if (!strategyMethodPattern.test(patched)) {
+    throw new Error(
+      '[patch-osodreamer] No se encontró getStrategy(friendlyName); no se aplicó el soporte FirmaSegura.'
+    );
+  }
+
+  patched = patched.replace(
+    strategyMethodPattern,
+    `  getStrategy(friendlyName) {
+    const strategy = this.strategies.find((s) => s.supports(friendlyName));
+    ${firmaSeguraMarker}
+    if (
+      !strategy &&
+      typeof friendlyName === "string" &&
+      /ENTIDAD DE CERTIFICACION DE INFORMACION|ICERT-EC|FirmaSegura/i.test(friendlyName)
+    ) {
+      return {
+        getPrivateKey(bags) {
+          const bagWithKey = bags.find((bag) => bag && bag.key);
+          if (!bagWithKey) {
+            throw new SigningKeyNotFoundError("FirmaSegura");
+          }
+          return bagWithKey.key;
+        }
+      };
+    }
+    if (!strategy) {
+      throw new UnknownSignStrategyError(friendlyName);
+    }
+    return strategy;
+  }`
+  );
+}
+
+if (patched === original) {
   console.log('[patch-osodreamer] Ya está parcheado, nada que hacer.');
 } else {
   writeFileSync(target, patched, 'utf8');
-  console.log('[patch-osodreamer] Parche aplicado correctamente (2 correcciones ESM forge).');
+  console.log('[patch-osodreamer] Parche aplicado correctamente (2 correcciones ESM forge y soporte FirmaSegura).');
 }
