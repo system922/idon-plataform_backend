@@ -592,7 +592,14 @@ export const addPaymentToReceivable = async (req, res) => {
     if (!schema) return res.status(400).json({ error: 'Business context required' });
     await ensureReceivablesTable(schema);
     const { id } = req.params;
-    const { payment_method, amount, reference_number, user_id } = req.body;
+    const {
+      payment_method,
+      amount,
+      reference_number,
+      user_id,
+      update_order = false,
+      payments = [],
+    } = req.body;
     const paymentAmount = Number(amount);
 
     if (!payment_method || !Number.isFinite(paymentAmount) || paymentAmount <= 0) {
@@ -600,7 +607,7 @@ export const addPaymentToReceivable = async (req, res) => {
     }
 
     await client.query('BEGIN');
-    const recRes = await client.query(`SELECT * FROM "${schema}".accounts_receivable WHERE id=$1`, [id]);
+    const recRes = await client.query(`SELECT * FROM "${schema}".accounts_receivable WHERE id=$1 FOR UPDATE`, [id]);
     if (!recRes.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ success: false, error: 'Cuenta no encontrada' });
@@ -612,10 +619,57 @@ export const addPaymentToReceivable = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Esta cuenta ya está pagada' });
     }
 
+    const currentBalance = Number(rec.balance) || 0;
+    if (paymentAmount > currentBalance + 0.001) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'El pago no puede superar el saldo pendiente' });
+    }
+
+    let relatedOrderId = null;
+    if (update_order && rec.order_number) {
+      const orderResult = await client.query(`
+        SELECT id
+        FROM "${schema}".pos_orders
+        WHERE order_number = $1
+        ORDER BY created_at DESC
+        LIMIT 1
+      `, [rec.order_number]);
+      relatedOrderId = orderResult.rows[0]?.id || null;
+    }
+
+    if (update_order && relatedOrderId) {
+      const paymentDetails = Array.isArray(payments) && payments.length
+        ? payments
+        : [{ method: payment_method, amount: paymentAmount, reference_number }];
+      const recordedTotal = paymentDetails.reduce((sum, payment) => sum + (Number(payment?.amount) || 0), 0);
+      if (paymentDetails.some(payment =>
+        !payment ||
+        !['cash', 'card', 'transfer'].includes(payment.method) ||
+        !Number.isFinite(Number(payment.amount)) ||
+        Number(payment.amount) <= 0
+      ) || Math.abs(recordedTotal - paymentAmount) > 0.01) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, error: 'El detalle de pagos no coincide con el monto abonado' });
+      }
+
+      for (const payment of paymentDetails) {
+        await client.query(`
+          INSERT INTO "${schema}".pos_payments
+            (order_id, payment_method, amount, reference_number, status, paid_at)
+          VALUES ($1, $2, $3, $4, 'completed', NOW())
+        `, [
+          relatedOrderId,
+          payment.method,
+          Number(payment.amount),
+          payment.reference_number || null,
+        ]);
+      }
+    }
+
     const oldPaidAmount = Number(rec.paid_amount) || 0;
     const oldStatus = rec.status;
     const newPaid = oldPaidAmount + paymentAmount;
-    const newBalance = parseFloat(rec.amount) - newPaid;
+    const newBalance = currentBalance - paymentAmount;
     const newStatus = newBalance <= 0 ? 'paid' : 'pending';
 
     // Guardar valores antiguos para auditoría
@@ -628,11 +682,19 @@ export const addPaymentToReceivable = async (req, res) => {
     `, [newPaid, Math.max(0, newBalance), newStatus, id]);
 
     if (newStatus === 'paid' && rec.order_number) {
-      await client.query(`
-        UPDATE "${schema}".pos_orders
-        SET status = 'paid', updated_at = NOW()
-        WHERE order_number = $1 AND status <> 'paid'
-      `, [rec.order_number]);
+      if (relatedOrderId) {
+        await client.query(`
+          UPDATE "${schema}".pos_orders
+          SET status = 'paid', updated_at = NOW()
+          WHERE id = $1 AND status <> 'paid'
+        `, [relatedOrderId]);
+      } else {
+        await client.query(`
+          UPDATE "${schema}".pos_orders
+          SET status = 'paid', updated_at = NOW()
+          WHERE order_number = $1 AND status <> 'paid'
+        `, [rec.order_number]);
+      }
     }
 
     // Obtener el registro actualizado para auditoría

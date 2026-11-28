@@ -536,6 +536,9 @@ BEGIN
         status          %I.order_status NOT NULL DEFAULT ''pending'',
         customer_id     UUID REFERENCES %I.customers(id) ON DELETE SET NULL,
         customer_name   VARCHAR(255),
+        customer_document_number VARCHAR(20),
+        customer_email  VARCHAR(255),
+        collaborator_id UUID REFERENCES %I.employees(id) ON DELETE SET NULL,
         mesa_numero     INT,
         subtotal        NUMERIC(12,2)   NOT NULL DEFAULT 0,
         tax_rate        NUMERIC(5,2)    NOT NULL DEFAULT 15,
@@ -549,7 +552,13 @@ BEGIN
         updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         printed_at      TIMESTAMP,
         printed         BOOLEAN NOT NULL DEFAULT FALSE
-      )', p_schema_name, p_schema_name, p_schema_name, p_schema_name, p_schema_name);
+      )', p_schema_name, p_schema_name, p_schema_name, p_schema_name, p_schema_name, p_schema_name);
+    EXECUTE format('
+      ALTER TABLE %I.pos_orders
+        ADD COLUMN IF NOT EXISTS customer_document_number VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS customer_email VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS collaborator_id UUID REFERENCES %I.employees(id) ON DELETE SET NULL
+    ', p_schema_name, p_schema_name);
     EXECUTE format(
       'CREATE UNIQUE INDEX IF NOT EXISTS %I_pos_orders_number_date_idx ON %I.pos_orders (order_number, date(created_at))',
       p_schema_name, p_schema_name);

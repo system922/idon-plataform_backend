@@ -7,6 +7,24 @@ import { emitToBusiness } from '../socket.js';
 
 const router = express.Router();
 
+async function ensureOrderMetadata(client, schema) {
+  await client.query(`
+    ALTER TABLE "${schema}".pos_orders
+      ADD COLUMN IF NOT EXISTS collaborator_id UUID REFERENCES "${schema}".employees(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS customer_document_number VARCHAR(20),
+      ADD COLUMN IF NOT EXISTS customer_email VARCHAR(255)
+  `);
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS "${schema}".order_collaborators (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      order_id UUID NOT NULL REFERENCES "${schema}".pos_orders(id) ON DELETE CASCADE,
+      collaborator_id UUID NOT NULL REFERENCES "${schema}".employees(id) ON DELETE RESTRICT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT uq_order_collaborator UNIQUE (order_id, collaborator_id)
+    )
+  `);
+}
+
 /**
  * GET /api/pos-general/collaborators
  * Lista los colaboradores (employees) activos del tenant para asociarlos a una venta.
@@ -30,6 +48,66 @@ router.get('/collaborators', authMiddleware, async (req, res) => {
 });
 
 /**
+ * GET /api/pos-general/orders/by-number/:orderNumber
+ * Obtiene una orden existente, sus productos, cliente y colaborador.
+ */
+router.get('/orders/by-number/:orderNumber', authMiddleware, async (req, res) => {
+  const client = await getClient();
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    await ensureOrderMetadata(client, schema);
+
+    const orderResult = await client.query(`
+      SELECT o.*,
+        COALESCE(o.customer_document_number, c.document_number) AS resolved_customer_document_number,
+        COALESCE(o.customer_email, c.email) AS resolved_customer_email,
+        COALESCE(o.collaborator_id, oc.collaborator_id) AS resolved_collaborator_id,
+        e.full_name AS collaborator_name
+      FROM "${schema}".pos_orders o
+      LEFT JOIN "${schema}".customers c ON c.id = o.customer_id
+      LEFT JOIN LATERAL (
+        SELECT collaborator_id
+        FROM "${schema}".order_collaborators
+        WHERE order_id = o.id
+        ORDER BY created_at ASC
+        LIMIT 1
+      ) oc ON TRUE
+      LEFT JOIN "${schema}".employees e
+        ON e.id = COALESCE(o.collaborator_id, oc.collaborator_id)
+      WHERE o.order_number = $1
+      ORDER BY o.created_at DESC
+      LIMIT 1
+    `, [req.params.orderNumber]);
+
+    if (!orderResult.rows.length) {
+      return res.status(404).json({ error: 'No se encontró la orden asociada a esta cuenta por cobrar' });
+    }
+
+    const order = orderResult.rows[0];
+    const itemsResult = await client.query(`
+      SELECT id, product_id, product_name, code, quantity, unit_price, tax_rate, iva_amount, line_total
+      FROM "${schema}".pos_order_items
+      WHERE order_id = $1
+      ORDER BY created_at ASC, id ASC
+    `, [order.id]);
+
+    return res.json({
+      ...order,
+      customer_document_number: order.resolved_customer_document_number,
+      customer_email: order.resolved_customer_email,
+      collaborator_id: order.resolved_collaborator_id,
+      items: itemsResult.rows,
+    });
+  } catch (err) {
+    console.error('Error en GET /pos-general/orders/by-number:', err);
+    return res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+/**
  * POST /api/pos-general/orders
  * Crea una venta asociando colaborador (employees.id) OBLIGATORIO.
  */
@@ -43,8 +121,13 @@ router.post('/orders', authMiddleware, async (req, res) => {
       items = [],
       customer_document_number,
       customer_name,
+      customer_id,
+      customer_email,
       discount_id,
       discount_amount = 0,
+      subtotal,
+      iva_amount,
+      total,
       payment_method = 'cash',
       payments = [],
       amount_paid,
@@ -61,6 +144,7 @@ router.post('/orders', authMiddleware, async (req, res) => {
     }
 
     await client.query('BEGIN');
+    await ensureOrderMetadata(client, schema);
 
     // ── Verificar que el colaborador (empleado) existe y está activo ──
     const colabRes = await client.query(
@@ -116,16 +200,25 @@ router.post('/orders', authMiddleware, async (req, res) => {
     }
 
     // ── Insertar orden ──
+    const hasSubmittedTotals = [subtotal, iva_amount, total].every(value =>
+      value !== undefined && value !== null && Number.isFinite(Number(value)) && Number(value) >= 0
+    );
+    const orderSubtotal = hasSubmittedTotals ? Number(subtotal) : calculatedSubtotal;
+    const orderTax = hasSubmittedTotals ? Number(iva_amount) : calculatedTax;
+    const orderTotal = hasSubmittedTotals ? Number(total) : calculatedTotal;
+
     const insertRes = await client.query(
       `INSERT INTO "${schema}".pos_orders
-        (order_number, order_type, status, customer_name, subtotal, tax_amount, total,
-         discount_id, discount_amount, printed, notes)
-       VALUES ($1, 'takeout', $2, $3, $4, $5, $6, $7, $8, TRUE, $9)
+        (order_number, order_type, status, customer_id, customer_name, customer_document_number,
+         customer_email, collaborator_id, subtotal, tax_amount, total, discount_id,
+         discount_amount, printed, notes)
+       VALUES ($1, 'takeout', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, TRUE, $13)
        RETURNING *`,
       [
-        orderNumber, isCreditSale ? 'draft' : 'paid', customerName,
-        calculatedSubtotal, calculatedTax, calculatedTotal,
-        discount_id || null, Number(discount_amount) || 0, null,
+        orderNumber, isCreditSale ? 'draft' : 'paid', customer_id || null, customerName,
+        customer_document_number || null, customer_email || null, collaborator_id,
+        orderSubtotal, orderTax, orderTotal, discount_id || null,
+        Number(discount_amount) || 0, null,
       ]
     );
     const order = insertRes.rows[0];
@@ -153,15 +246,6 @@ router.post('/orders', authMiddleware, async (req, res) => {
     }
 
     // ── Asociar colaborador (employees) ──
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS "${schema}".order_collaborators (
-        id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        order_id          UUID NOT NULL REFERENCES "${schema}".pos_orders(id) ON DELETE CASCADE,
-        collaborator_id   UUID NOT NULL REFERENCES "${schema}".employees(id)  ON DELETE RESTRICT,
-        created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT uq_order_collaborator UNIQUE (order_id, collaborator_id)
-      )
-    `);
     await client.query(
       `INSERT INTO "${schema}".order_collaborators (order_id, collaborator_id)
        VALUES ($1, $2)
