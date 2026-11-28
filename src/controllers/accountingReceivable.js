@@ -268,11 +268,10 @@ export const listReceivables = async (req, res) => {
       SELECT r.*, r.order_number AS invoice_number,
              c.email AS customer_email, c.phone AS customer_phone, c.document_number AS customer_document,
         CASE
-          WHEN r.status = 'pending' AND r.due_date < CURRENT_DATE THEN 'overdue'
-          WHEN r.status = 'pending' THEN 'pending'
-          ELSE 'paid'
+          WHEN r.status IN ('pending', 'partial') AND r.due_date < CURRENT_DATE THEN 'overdue'
+          ELSE r.status
         END AS receivable_status,
-        CASE WHEN r.due_date < CURRENT_DATE AND r.status = 'pending'
+        CASE WHEN r.due_date < CURRENT_DATE AND r.status IN ('pending', 'partial')
           THEN EXTRACT(DAY FROM NOW() - r.due_date)::int ELSE 0 END AS days_overdue
       FROM "${schema}".accounts_receivable r
       LEFT JOIN "${schema}".customers c ON c.id = r.customer_id
@@ -283,10 +282,14 @@ export const listReceivables = async (req, res) => {
 
     const summary = await query(`
       SELECT
-        COALESCE(SUM(CASE WHEN status='pending' THEN balance ELSE 0 END),0) AS total_pending,
-        COALESCE(SUM(CASE WHEN status='pending' AND due_date < CURRENT_DATE THEN balance ELSE 0 END),0) AS total_overdue,
-        COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) AS total_paid,
-        COUNT(CASE WHEN status='pending' THEN 1 END) AS pending_count,
+        COALESCE(SUM(CASE WHEN status IN ('pending', 'partial') AND (due_date IS NULL OR due_date >= CURRENT_DATE) THEN balance ELSE 0 END),0) AS total_pending,
+        COALESCE(SUM(CASE WHEN status IN ('pending', 'partial') AND due_date < CURRENT_DATE THEN balance ELSE 0 END),0) AS total_overdue,
+        COALESCE(SUM(CASE
+          WHEN status='paid' THEN amount
+          WHEN balance IS NOT NULL THEN GREATEST(0, amount - balance)
+          ELSE COALESCE(paid_amount, 0)
+        END),0) AS total_paid,
+        COUNT(CASE WHEN status IN ('pending', 'partial') AND (due_date IS NULL OR due_date >= CURRENT_DATE) THEN 1 END) AS pending_count,
         COUNT(CASE WHEN status='paid' THEN 1 END) AS paid_count
       FROM "${schema}".accounts_receivable
     `);
