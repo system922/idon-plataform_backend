@@ -99,6 +99,7 @@ router.post('/orders', authMiddleware, async (req, res) => {
 
     // ── Cliente ──
     let customerName = customer_name || 'CONSUMIDOR FINAL';
+    const isCreditSale = payment_method === 'credit';
 
     // ── Totales ──
     let calculatedSubtotal = 0;
@@ -119,10 +120,11 @@ router.post('/orders', authMiddleware, async (req, res) => {
       `INSERT INTO "${schema}".pos_orders
         (order_number, order_type, status, customer_name, subtotal, tax_amount, total,
          discount_id, discount_amount, printed, notes)
-       VALUES ($1, 'takeout', 'paid', $2, $3, $4, $5, $6, $7, TRUE, $8)
+       VALUES ($1, 'takeout', $2, $3, $4, $5, $6, $7, $8, TRUE, $9)
        RETURNING *`,
       [
-        orderNumber, customerName, calculatedSubtotal, calculatedTax, calculatedTotal,
+        orderNumber, isCreditSale ? 'draft' : 'paid', customerName,
+        calculatedSubtotal, calculatedTax, calculatedTotal,
         discount_id || null, Number(discount_amount) || 0, null,
       ]
     );
@@ -189,14 +191,16 @@ router.post('/orders', authMiddleware, async (req, res) => {
         [order.id, method, parseFloat(amount) || 0, ref]
       );
 
-    if (payments.length > 0) {
-      for (const p of payments) {
-        if ((parseFloat(p.amount) || 0) > 0) {
-          await insertPayment(p.method || 'cash', p.amount, p.reference_number || null);
+    if (!isCreditSale) {
+      if (payments.length > 0) {
+        for (const p of payments) {
+          if ((parseFloat(p.amount) || 0) > 0) {
+            await insertPayment(p.method || 'cash', p.amount, p.reference_number || null);
+          }
         }
+      } else {
+        await insertPayment(payment_method, amount_paid ?? calculatedTotal, reference_number || null);
       }
-    } else {
-      await insertPayment(payment_method, amount_paid ?? calculatedTotal, reference_number || null);
     }
 
     await client.query('COMMIT');

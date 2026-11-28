@@ -384,7 +384,8 @@ export const createReceivableFromOrder = async (req, res) => {
       payment_method,
       reference_number,
       notes,
-      user_id
+      user_id,
+      due_date
     } = req.body;
 
     if (!order_id || !order_number || !total_amount || total_amount <= 0) {
@@ -392,6 +393,21 @@ export const createReceivableFromOrder = async (req, res) => {
         success: false, 
         error: 'Datos incompletos: order_id, order_number y total_amount son requeridos' 
       });
+    }
+
+    const dueDateValue = due_date || null;
+    if (dueDateValue) {
+      const parsedDueDate = typeof dueDateValue === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(dueDateValue)
+        ? new Date(`${dueDateValue}T00:00:00.000Z`)
+        : null;
+      if (!parsedDueDate || Number.isNaN(parsedDueDate.getTime()) ||
+          parsedDueDate.toISOString().slice(0, 10) !== dueDateValue) {
+        return res.status(400).json({
+          success: false,
+          error: 'La fecha límite debe tener el formato YYYY-MM-DD y ser válida'
+        });
+      }
     }
 
     // Validar que el cliente no sea CONSUMIDOR FINAL
@@ -411,8 +427,9 @@ export const createReceivableFromOrder = async (req, res) => {
     const result = await client.query(`
       INSERT INTO "${schema}".accounts_receivable
       (order_number, customer_id, customer_name, amount, paid_amount, balance, issue_date, due_date, status, description, notes, created_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE, CURRENT_DATE + INTERVAL '30 days', 
-              $7, $8, $9, NOW(), NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE,
+              COALESCE($7::date, (CURRENT_DATE + INTERVAL '30 days')::date),
+              $8, $9, $10, NOW(), NOW())
       RETURNING *
     `, [
       order_number,
@@ -421,6 +438,7 @@ export const createReceivableFromOrder = async (req, res) => {
       total,
       abono,
       saldo,
+      dueDateValue,
       saldo > 0 ? 'pending' : 'paid',
       `Cuenta por cobrar - Orden #${order_number}`,
       notes || null
@@ -575,8 +593,9 @@ export const addPaymentToReceivable = async (req, res) => {
     await ensureReceivablesTable(schema);
     const { id } = req.params;
     const { payment_method, amount, reference_number, user_id } = req.body;
+    const paymentAmount = Number(amount);
 
-    if (!payment_method || !amount || amount <= 0) {
+    if (!payment_method || !Number.isFinite(paymentAmount) || paymentAmount <= 0) {
       return res.status(400).json({ success: false, error: 'Monto y método de pago requeridos' });
     }
 
@@ -593,9 +612,9 @@ export const addPaymentToReceivable = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Esta cuenta ya está pagada' });
     }
 
-    const oldPaidAmount = parseFloat(rec.paid_amount);
+    const oldPaidAmount = Number(rec.paid_amount) || 0;
     const oldStatus = rec.status;
-    const newPaid = oldPaidAmount + parseFloat(amount);
+    const newPaid = oldPaidAmount + paymentAmount;
     const newBalance = parseFloat(rec.amount) - newPaid;
     const newStatus = newBalance <= 0 ? 'paid' : 'pending';
 
@@ -607,6 +626,14 @@ export const addPaymentToReceivable = async (req, res) => {
       SET paid_amount=$1, balance=$2, status=$3, updated_at=NOW()
       WHERE id=$4
     `, [newPaid, Math.max(0, newBalance), newStatus, id]);
+
+    if (newStatus === 'paid' && rec.order_number) {
+      await client.query(`
+        UPDATE "${schema}".pos_orders
+        SET status = 'paid', updated_at = NOW()
+        WHERE order_number = $1 AND status <> 'paid'
+      `, [rec.order_number]);
+    }
 
     // Obtener el registro actualizado para auditoría
     const updatedRecord = await client.query(
@@ -626,7 +653,7 @@ export const addPaymentToReceivable = async (req, res) => {
       null,  // ← record_id como NULL
       oldValues,
       updatedRecord.rows[0],
-      `Pago registrado - Cuenta #${rec.order_number || id} - Monto: $${amount.toFixed(2)} - Método: ${payment_method} - Nuevo saldo: $${newBalance.toFixed(2)}`
+      `Pago registrado - Cuenta #${rec.order_number || id} - Monto: $${paymentAmount.toFixed(2)} - Método: ${payment_method} - Nuevo saldo: $${newBalance.toFixed(2)}`
     ]);
 
     await client.query('COMMIT');
