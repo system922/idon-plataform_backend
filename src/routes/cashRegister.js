@@ -1,5 +1,5 @@
 import express from 'express';
-import { query } from '../config/database.js';
+import { getClient, query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware, businessContextMiddleware } from '../middleware/auth.js';
 import { ecuadorToday } from '../utils/dateHelper.js';
@@ -107,13 +107,11 @@ router.get('/summary', authMiddleware, businessContextMiddleware, async (req, re
         END AS payment_method,
         COALESCE(SUM(p.amount), 0)::FLOAT AS total_cobrado,
         COUNT(DISTINCT p.id)::INT AS cantidad_pagos,
-        COUNT(DISTINCT o.id)::INT AS ordenes_afectadas
-      FROM "${schema}".pos_orders o
-      INNER JOIN "${schema}".pos_payments p ON p.order_id = o.id
+        COUNT(DISTINCT p.order_id)::INT AS ordenes_afectadas
+      FROM "${schema}".pos_payments p
       WHERE
         DATE(p.paid_at AT TIME ZONE '${TZ}') = $1
         AND p.status = 'completed'
-        AND o.status IN ('paid', 'completed')
       GROUP BY 
         CASE
           WHEN LOWER(COALESCE(p.payment_method, '')) IN ('cash','efectivo','') THEN 'cash'
@@ -173,11 +171,17 @@ router.get('/summary', authMiddleware, businessContextMiddleware, async (req, re
 // 📦 POST /closing - CIERRE COMPLETO CON INVENTARIO (FIFO + ACTUALIZACIÓN DE STOCK)
 // ===============================
 router.post('/closing', authMiddleware, businessContextMiddleware, async (req, res) => {
+  let client;
+  let transactionStarted = false;
+
   try {
     const schema = await getSchemaName(req);
     if (!schema) {
       return res.status(400).json({ error: 'Business context required' });
     }
+    client = await getClient();
+    await client.query('BEGIN');
+    transactionStarted = true;
 
     const {
       efectivoFisico,
@@ -205,17 +209,30 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
     const userId = closing_user_id || req.user?.id || req.user?.userId;
     const TZ = 'America/Guayaquil';
 
+    if (!userId) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(400).json({ error: 'User ID required' });
+    }
+
     console.log('📦 INICIANDO CIERRE:', { closingDate, userId, schema });
 
-    // ✅ VERIFICAR SI YA EXISTE CIERRE
-    const existingClose = await query(
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      [schema, closingDate]
+    );
+
+    const existingClose = await client.query(
       `SELECT id FROM "${schema}".cash_register_closing 
        WHERE closing_date = $1 AND closing_user_id = $2
-       LIMIT 1`,
+       LIMIT 1
+       FOR UPDATE`,
       [closingDate, userId]
     );
 
     if (existingClose.rows.length > 0) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
       return res.status(409).json({ 
         error: 'Ya existe un cierre de caja para hoy para este usuario',
         closing_id: existingClose.rows[0].id
@@ -256,7 +273,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
     const diffNet = netCounted - netSystem;
 
     // 💾 INSERT - CIERRE DE CAJA
-    const closingResult = await query(
+    const closingResult = await client.query(
       `
       INSERT INTO "${schema}".cash_register_closing (
         closing_user_id,
@@ -333,218 +350,186 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
     console.log('✅ CIERRE GUARDADO - ID:', closingData.id);
     console.log('📅 FECHA CIERRE:', closingDate);
 
-    // 📦 PROCESAR MOVIMIENTOS DE INVENTARIO CON FIFO + ACTUALIZACIÓN DE STOCK
     let inventoryMovements = [];
     let inventoryProcessed = false;
-    let inventoryError = null;
     let sourceType = 'none';
 
     if (process_inventory) {
-      try {
-        console.log('📦 INICIANDO PROCESAMIENTO DE INVENTARIO CON FIFO...');
+      console.log('📦 INICIANDO PROCESAMIENTO DE INVENTARIO CON FIFO...');
 
-        // Verificar si ya existen movimientos para esta fecha
-        const movementsCheck = await query(
-          `
-          SELECT COUNT(*) as count 
-          FROM "${schema}".inventory_movements 
-          WHERE DATE(created_at AT TIME ZONE '${TZ}') = $1
-          AND type = 'venta'
-          `,
-          [closingDate]
-        );
+      const receivablesTable = await client.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM information_schema.tables
+           WHERE table_schema = $1 AND table_name = 'accounts_receivable'
+         ) AS exists`,
+        [schema]
+      );
+      const creditOrderCondition = receivablesTable.rows[0].exists
+        ? `OR (
+             o.status = 'draft'
+             AND EXISTS (
+               SELECT 1
+               FROM "${schema}".accounts_receivable ar
+               WHERE ar.order_number = o.order_number
+                 AND DATE(ar.created_at AT TIME ZONE '${TZ}') = $1
+             )
+           )`
+        : '';
 
-        console.log(`📊 Movimientos existentes: ${movementsCheck.rows[0].count}`);
+      const ordersWithItems = await client.query(
+        `
+        SELECT
+          o.id AS order_id,
+          o.order_number,
+          oi.product_id,
+          oi.product_name,
+          oi.quantity,
+          oi.unit_price
+        FROM "${schema}".pos_orders o
+        INNER JOIN "${schema}".pos_order_items oi ON oi.order_id = o.id
+        WHERE DATE(o.created_at AT TIME ZONE '${TZ}') = $1
+          AND o.inventory_processed_at IS NULL
+          AND (o.status = 'paid' ${creditOrderCondition})
+        ORDER BY o.created_at ASC, oi.created_at ASC
+        FOR UPDATE OF o
+        `,
+        [closingDate]
+      );
 
-        if (parseInt(movementsCheck.rows[0].count) === 0) {
-          // 🔍 OBTENER ÓRDENES DEL DÍA CON SUS ITEMS
-          const ordersWithItems = await query(
-            `
-            SELECT 
-              o.id AS order_id,
-              o.order_number,
-              oi.product_id,
-              oi.product_name,
-              oi.quantity,
-              oi.unit_price,
-              oi.line_total
-            FROM "${schema}".pos_orders o
-            INNER JOIN "${schema}".pos_order_items oi ON oi.order_id = o.id
-            WHERE 
-              DATE(o.created_at AT TIME ZONE '${TZ}') = $1
-              AND o.status = 'paid'
-            ORDER BY o.created_at ASC, oi.created_at ASC
-            `,
-            [closingDate]
-          );
-
-          console.log(`📊 Items encontrados: ${ordersWithItems.rows.length}`);
-
-          if (ordersWithItems.rows.length > 0) {
-            sourceType = 'ordenes_paid';
-
-            // 🔥 FORMATO DE FECHA
-            const dateParts = closingDate.split('-');
-            const year = dateParts[0];
-            const month = dateParts[1];
-            const day = dateParts[2];
-            const formattedDate = `${day}/${month}/${year}`;
-
-            const FIFOService = (await import('../services/fifoService.js')).default;
-            const fifoService = new FIFOService(schema);
-
-            // Agrupar items por order_id para procesar cada orden por separado
-            const ordersMap = new Map();
-            
-            for (const row of ordersWithItems.rows) {
-              if (!ordersMap.has(row.order_id)) {
-                ordersMap.set(row.order_id, {
-                  order_id: row.order_id,
-                  order_number: row.order_number,
-                  items: []
-                });
-              }
-              ordersMap.get(row.order_id).items.push({
-                product_id: row.product_id,
-                product_name: row.product_name,
-                quantity: parseInt(row.quantity) || 0,
-                unit_price: parseFloat(row.unit_price) || 0
-              });
-            }
-
-            console.log(`📊 Órdenes encontradas: ${ordersMap.size}`);
-
-            // Procesar cada orden por separado
-            for (const [orderId, orderData] of ordersMap) {
-              console.log(`📝 Procesando orden ${orderData.order_number} (${orderId})`);
-
-              for (const item of orderData.items) {
-                try {
-                  // Obtener nombre y stock actual del producto
-                  const productResult = await query(
-                    `
-                    SELECT name, stock 
-                    FROM "${schema}".products 
-                    WHERE id = $1
-                    `,
-                    [item.product_id]
-                  );
-                  
-                  const productName = productResult.rows[0]?.name || item.product_name || 'Producto';
-                  const quantityToSell = item.quantity;
-                  const currentStock = productResult.rows[0]?.stock || 0;
-
-                  console.log(`  📝 FIFO para ${productName}: ${quantityToSell} unidades`);
-
-                  // 🔥 Registrar venta con FIFO usando el order_id (UUID)
-                  const fifoResult = await fifoService.registerSale(
-                    item.product_id,
-                    orderId,  // ✅ Usamos el UUID de la orden
-                    quantityToSell
-                  );
-
-                  // ✅ ACTUALIZAR STOCK DEL PRODUCTO
-                  await query(
-                    `
-                    UPDATE "${schema}".products
-                    SET stock = stock - $1,
-                        updated_at = NOW()
-                    WHERE id = $2
-                    `,
-                    [quantityToSell, item.product_id]
-                  );
-
-                  // Buscar el movimiento creado por FIFO
-                  const movementResult = await query(
-                    `
-                    SELECT * FROM "${schema}".inventory_movements 
-                    WHERE reference_id = $1 
-                      AND product_id = $2 
-                      AND type = 'venta'
-                    ORDER BY created_at DESC 
-                    LIMIT 1
-                    `,
-                    [orderId, item.product_id]
-                  );
-
-                  if (movementResult.rows.length > 0) {
-                    inventoryMovements.push(movementResult.rows[0]);
-                  }
-
-                  console.log(`  ✅ FIFO procesado para ${productName}: ${quantityToSell} unidades - Costo: $${fifoResult.totalCost.toFixed(2)} - Stock: ${currentStock} → ${currentStock - quantityToSell}`);
-
-                } catch (fifoError) {
-                  console.error(`  ❌ Error FIFO para producto ${item.product_id}:`, fifoError.message);
-                  
-                  // 🔥 FALLBACK: Usar costo promedio
-                  const productResult = await query(
-                    `
-                    SELECT unit_cost, stock, name 
-                    FROM "${schema}".products 
-                    WHERE id = $1
-                    `,
-                    [item.product_id]
-                  );
-
-                  const unitCost = productResult.rows[0]?.unit_cost || item.unit_price || 0;
-                  const productName = productResult.rows[0]?.name || item.product_name || 'Producto';
-                  const currentStock = productResult.rows[0]?.stock || 0;
-
-                  const notes = `Cierre de caja de ${formattedDate} (FALLBACK - costo promedio)`;
-                  const quantity = -Math.abs(item.quantity);
-
-                  const movementResult = await query(
-                    `
-                    INSERT INTO "${schema}".inventory_movements (
-                      product_id,
-                      type,
-                      quantity,
-                      unit_cost,
-                      reference_id,
-                      notes,
-                      applied,
-                      created_at
-                    )
-                    VALUES (
-                      $1, 'venta', $2, $3, $4, $5, true, NOW()
-                    )
-                    RETURNING *
-                    `,
-                    [item.product_id, quantity, unitCost, orderId, notes]
-                  );
-
-                  inventoryMovements.push(movementResult.rows[0]);
-
-                  // ✅ ACTUALIZAR STOCK EN FALLBACK TAMBIÉN
-                  await query(
-                    `
-                    UPDATE "${schema}".products
-                    SET stock = stock - $1,
-                        updated_at = NOW()
-                    WHERE id = $2
-                    `,
-                    [Math.abs(item.quantity), item.product_id]
-                  );
-
-                  console.log(`  ⚠️ FALLBACK usado para ${productName}: ${quantity} unidades - Stock: ${currentStock} → ${currentStock - Math.abs(item.quantity)}`);
-                }
-              }
-            }
-
-            inventoryProcessed = true;
-            console.log(`✅ ${inventoryMovements.length} movimientos creados con FIFO desde ${sourceType}`);
-          } else {
-            console.log('ℹ️ No hay items para procesar');
-          }
-        } else {
-          console.log(`ℹ️ Ya existen movimientos para ${closingDate}`);
-          inventoryProcessed = true;
+      const ordersMap = new Map();
+      for (const row of ordersWithItems.rows) {
+        if (!ordersMap.has(row.order_id)) {
+          ordersMap.set(row.order_id, {
+            order_id: row.order_id,
+            order_number: row.order_number,
+            items: new Map()
+          });
         }
-      } catch (inventoryErr) {
-        console.error("⚠️ ERROR EN INVENTARIO:", inventoryErr);
-        inventoryError = inventoryErr.message;
+
+        if (!row.product_id) continue;
+
+        const order = ordersMap.get(row.order_id);
+        const item = order.items.get(row.product_id);
+        if (item) {
+          item.quantity += Number(row.quantity) || 0;
+        } else {
+          order.items.set(row.product_id, {
+            product_id: row.product_id,
+            product_name: row.product_name,
+            quantity: Number(row.quantity) || 0,
+            unit_price: Number(row.unit_price) || 0
+          });
+        }
       }
+
+      if (ordersMap.size > 0) {
+        sourceType = 'paid_and_credit_receivables';
+        const [year, month, day] = closingDate.split('-');
+        const formattedDate = `${day}/${month}/${year}`;
+        const fifoService = new FIFOService(schema, client);
+
+        for (const [orderId, orderData] of ordersMap) {
+          console.log(`📝 Procesando orden ${orderData.order_number} (${orderId})`);
+
+          for (const item of orderData.items.values()) {
+            const quantityToSell = item.quantity;
+            if (!Number.isFinite(quantityToSell) || quantityToSell <= 0) {
+              throw new Error(`Cantidad inválida para el producto ${item.product_id} en la orden ${orderId}`);
+            }
+
+            await client.query('SAVEPOINT inventory_item');
+            try {
+              const productResult = await client.query(
+                `SELECT name, stock FROM "${schema}".products WHERE id = $1 FOR UPDATE`,
+                [item.product_id]
+              );
+              if (!productResult.rows.length) {
+                throw new Error(`No existe el producto ${item.product_id}`);
+              }
+
+              const productName = productResult.rows[0].name || item.product_name || 'Producto';
+              const currentStock = Number(productResult.rows[0].stock) || 0;
+              const fifoResult = await fifoService.registerSale(
+                item.product_id,
+                orderId,
+                quantityToSell
+              );
+
+              await client.query(
+                `UPDATE "${schema}".products
+                 SET stock = stock - $1, updated_at = NOW()
+                 WHERE id = $2`,
+                [quantityToSell, item.product_id]
+              );
+              await client.query('RELEASE SAVEPOINT inventory_item');
+              inventoryMovements.push(fifoResult.movement);
+
+              console.log(
+                `✅ FIFO procesado para ${productName}: ${quantityToSell} unidades - Stock: ${currentStock} → ${currentStock - quantityToSell}`
+              );
+            } catch (fifoError) {
+              await client.query('ROLLBACK TO SAVEPOINT inventory_item');
+
+              const productResult = await client.query(
+                `SELECT unit_cost, stock, name FROM "${schema}".products WHERE id = $1 FOR UPDATE`,
+                [item.product_id]
+              );
+              if (!productResult.rows.length) {
+                throw new Error(`No existe el producto ${item.product_id}`);
+              }
+
+              const product = productResult.rows[0];
+              const unitCost = Number(product.unit_cost) || item.unit_price;
+              const currentStock = Number(product.stock) || 0;
+              const productName = product.name || item.product_name || 'Producto';
+              const movementResult = await client.query(
+                `INSERT INTO "${schema}".inventory_movements (
+                   product_id, type, quantity, unit_cost, reference_id, notes, applied, created_at
+                 )
+                 VALUES ($1, 'venta', $2, $3, $4, $5, true, NOW())
+                 RETURNING *`,
+                [
+                  item.product_id,
+                  -quantityToSell,
+                  unitCost,
+                  orderId,
+                  `Cierre de caja de ${formattedDate} (FALLBACK - costo promedio)`
+                ]
+              );
+              await client.query(
+                `UPDATE "${schema}".products
+                 SET stock = stock - $1, updated_at = NOW()
+                 WHERE id = $2`,
+                [quantityToSell, item.product_id]
+              );
+              await client.query('RELEASE SAVEPOINT inventory_item');
+              inventoryMovements.push(movementResult.rows[0]);
+
+              console.warn(
+                `FIFO no disponible para ${productName}; aplicado costo promedio: ${fifoError.message}. Stock: ${currentStock} → ${currentStock - quantityToSell}`
+              );
+            }
+          }
+
+          const processedOrder = await client.query(
+            `UPDATE "${schema}".pos_orders
+             SET inventory_processed_at = NOW()
+             WHERE id = $1 AND inventory_processed_at IS NULL`,
+            [orderId]
+          );
+          if (processedOrder.rowCount !== 1) {
+            throw new Error(`No se pudo marcar inventario como procesado para la orden ${orderId}`);
+          }
+        }
+
+        console.log(`✅ ${inventoryMovements.length} movimientos creados`);
+      }
+
+      inventoryProcessed = true;
     }
+
+    await client.query('COMMIT');
+    transactionStarted = false;
 
     // 📤 RESPUESTA
     res.status(201).json({
@@ -554,17 +539,25 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
         processed: inventoryProcessed,
         movements_created: inventoryMovements.length,
         movements: inventoryMovements,
-        source: sourceType,
-        error: inventoryError
+        source: sourceType
       }
     });
 
   } catch (err) {
+    if (client && transactionStarted) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('❌ ERROR ROLLBACK CLOSING:', rollbackError);
+      }
+    }
     console.error("❌ ERROR CLOSING:", err);
     res.status(500).json({
       success: false,
       error: err.message
     });
+  } finally {
+    if (client) client.release();
   }
 });
 
@@ -725,19 +718,36 @@ router.get('/debug-inventory', authMiddleware, businessContextMiddleware, async 
 // 📦 POST /process-inventory
 // ===============================
 router.post('/process-inventory', authMiddleware, businessContextMiddleware, async (req, res) => {
+  let client;
+  let transactionStarted = false;
+
   try {
     const schema = await getSchemaName(req);
     if (!schema) {
       return res.status(400).json({ error: 'Business context required' });
     }
+    client = await getClient();
+    await client.query('BEGIN');
+    transactionStarted = true;
+
+    const abort = async (status, body) => {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(status).json(body);
+    };
 
     const { date, force = false, closing_id = null } = req.body;
     const closingDate = date || ecuadorToday();
     const TZ = 'America/Guayaquil';
 
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      [schema, closingDate]
+    );
+
     let closingId = closing_id;
     if (!closingId) {
-      const closingRes = await query(
+      const closingRes = await client.query(
         `
         SELECT id FROM "${schema}".cash_register_closing
         WHERE closing_date = $1
@@ -748,14 +758,32 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
       );
       
       if (closingRes.rows.length === 0) {
-        return res.status(404).json({
+        return abort(404, {
           error: 'No se encontró un cierre para esta fecha'
         });
       }
       closingId = closingRes.rows[0].id;
     }
 
-    const movementsCheck = await query(
+    const processedOrders = await client.query(
+      `
+      SELECT COUNT(DISTINCT o.id)::int AS count
+      FROM "${schema}".einvoices ei
+      INNER JOIN "${schema}".pos_orders o ON o.id = ei.order_id
+      WHERE DATE(ei.emission_date AT TIME ZONE '${TZ}') = $1
+        AND o.inventory_processed_at IS NOT NULL
+      `,
+      [closingDate]
+    );
+
+    if (processedOrders.rows[0].count > 0) {
+      return abort(409, {
+        error: 'Una o más órdenes de esta fecha ya tienen el inventario procesado',
+        processed_orders: processedOrders.rows[0].count
+      });
+    }
+
+    const movementsCheck = await client.query(
       `
       SELECT COUNT(*) as count 
       FROM "${schema}".inventory_movements 
@@ -766,14 +794,14 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
     );
 
     if (parseInt(movementsCheck.rows[0].count) > 0 && !force) {
-      return res.status(409).json({
+      return abort(409, {
         error: 'Ya existen movimientos de inventario para este cierre',
         count: parseInt(movementsCheck.rows[0].count)
       });
     }
 
     if (force && parseInt(movementsCheck.rows[0].count) > 0) {
-      const existingMovements = await query(
+      const existingMovements = await client.query(
         `
         SELECT * FROM "${schema}".inventory_movements
         WHERE reference_id = $1
@@ -783,7 +811,7 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
       );
 
       for (const movement of existingMovements.rows) {
-        await query(
+        await client.query(
           `
           UPDATE "${schema}".products
           SET stock = stock + $1,
@@ -794,7 +822,7 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
         );
       }
 
-      await query(
+      await client.query(
         `
         DELETE FROM "${schema}".inventory_movements
         WHERE reference_id = $1
@@ -806,11 +834,12 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
       console.log(`🔄 Movimientos eliminados para reprocesar`);
     }
 
-    const invoicesResult = await query(
+    const invoicesResult = await client.query(
       `
       SELECT 
         ei.id AS invoice_id,
         ei.invoice_number,
+        o.id AS order_id,
         oi.product_id,
         oi.quantity,
         oi.product_name,
@@ -822,12 +851,13 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
       WHERE 
         DATE(ei.emission_date AT TIME ZONE '${TZ}') = $1
         AND o.status IN ('paid', 'completed')
+        AND o.inventory_processed_at IS NULL
       `,
       [closingDate]
     );
 
     if (invoicesResult.rows.length === 0) {
-      return res.status(404).json({
+      return abort(404, {
         message: 'No hay facturas para procesar en esta fecha'
       });
     }
@@ -858,7 +888,7 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
     const productsUpdated = [];
 
     for (const [productId, data] of productMovements) {
-      const productCost = await query(
+      const productCost = await client.query(
         `
         SELECT unit_cost, stock, name 
         FROM "${schema}".products 
@@ -875,7 +905,7 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
       const notes = `Factura #${invoiceNumbers}`;
       const quantity = -Math.abs(data.total_quantity);
 
-      const movementResult = await query(
+      const movementResult = await client.query(
         `
         INSERT INTO "${schema}".inventory_movements (
           product_id,
@@ -905,7 +935,7 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
 
       movements.push(movementResult.rows[0]);
 
-      await query(
+      await client.query(
         `
         UPDATE "${schema}".products
         SET stock = stock - $1,
@@ -925,10 +955,23 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
       });
     }
 
+    const orderIds = [...new Set(invoicesResult.rows.map(row => row.order_id))];
+    const markedOrders = await client.query(
+      `UPDATE "${schema}".pos_orders
+       SET inventory_processed_at = NOW()
+       WHERE id = ANY($1::uuid[]) AND inventory_processed_at IS NULL`,
+      [orderIds]
+    );
+    if (markedOrders.rowCount !== orderIds.length) {
+      throw new Error('No se pudieron marcar todas las órdenes con inventario procesado');
+    }
+
     const totalInvoices = new Set(invoicesResult.rows.map(r => r.invoice_id)).size;
     const totalProducts = productMovements.size;
     const totalUnits = Array.from(productMovements.values()).reduce((sum, d) => sum + d.total_quantity, 0);
 
+    await client.query('COMMIT');
+    transactionStarted = false;
     res.status(201).json({
       success: true,
       message: 'Movimientos de inventario procesados exitosamente',
@@ -945,12 +988,21 @@ router.post('/process-inventory', authMiddleware, businessContextMiddleware, asy
     });
 
   } catch (err) {
+    if (client && transactionStarted) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('❌ ERROR ROLLBACK INVENTORY:', rollbackError);
+      }
+    }
     console.error("❌ ERROR PROCESSING INVENTORY:", err);
     res.status(500).json({
       success: false,
       error: err.message,
       details: 'Error al procesar movimientos de inventario'
     });
+  } finally {
+    if (client) client.release();
   }
 });
 

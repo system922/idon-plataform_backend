@@ -551,13 +551,15 @@ BEGIN
         created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         printed_at      TIMESTAMP,
-        printed         BOOLEAN NOT NULL DEFAULT FALSE
+        printed         BOOLEAN NOT NULL DEFAULT FALSE,
+        inventory_processed_at TIMESTAMPTZ
       )', p_schema_name, p_schema_name, p_schema_name, p_schema_name, p_schema_name, p_schema_name);
     EXECUTE format('
       ALTER TABLE %I.pos_orders
         ADD COLUMN IF NOT EXISTS customer_document_number VARCHAR(20),
         ADD COLUMN IF NOT EXISTS customer_email VARCHAR(255),
-        ADD COLUMN IF NOT EXISTS collaborator_id UUID REFERENCES %I.employees(id) ON DELETE SET NULL
+        ADD COLUMN IF NOT EXISTS collaborator_id UUID REFERENCES %I.employees(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS inventory_processed_at TIMESTAMPTZ
     ', p_schema_name, p_schema_name);
     EXECUTE format(
       'CREATE UNIQUE INDEX IF NOT EXISTS %I_pos_orders_number_date_idx ON %I.pos_orders (order_number, date(created_at))',

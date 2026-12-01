@@ -3,6 +3,7 @@ import { getClient, query as dbQuery } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { emitToBusiness } from '../socket.js';
+import { getReceivableDashboardMetrics } from '../services/receivableDashboardMetrics.js';
 
 const router = express.Router();
 
@@ -388,43 +389,69 @@ router.get('/stats', async (req, res) => {
 
     const tz = 'America/Guayaquil';
     const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+    const receivables = await getReceivableDashboardMetrics(schema, today);
+    const creditOrderCondition = receivables.has_receivables_table
+      ? `OR (
+           po.status = 'draft'
+           AND EXISTS (
+             SELECT 1
+             FROM "${schema}".accounts_receivable ar
+             WHERE ar.order_number = po.order_number
+               AND DATE(ar.created_at AT TIME ZONE '${tz}') = $1
+           )
+         )`
+      : '';
+    const receivablePaymentCondition = receivables.has_receivables_table
+      ? `OR EXISTS (
+           SELECT 1
+           FROM "${schema}".accounts_receivable ar
+           WHERE ar.order_number = po.order_number
+         )`
+      : '';
+    const excludeReceivableOrders = receivables.has_receivables_table
+      ? `AND NOT EXISTS (
+           SELECT 1
+           FROM "${schema}".accounts_receivable ar
+           WHERE ar.order_number = po.order_number
+             AND DATE(ar.created_at AT TIME ZONE '${tz}') = $1
+         )`
+      : '';
 
-    // Ventas del día: total, transacciones, ticket promedio
+    // Ventas pagadas que no fueron originadas como cuentas por cobrar.
     const summaryRes = await dbQuery(`
       SELECT
         COUNT(*)::int                        AS transacciones,
         COALESCE(SUM(total), 0)::numeric     AS total_ventas,
         COALESCE(AVG(total), 0)::numeric     AS ticket_promedio
-      FROM "${schema}".pos_orders
-      WHERE status = 'paid'
-        AND printed = TRUE
-        AND DATE(created_at AT TIME ZONE '${tz}') = $1
+      FROM "${schema}".pos_orders po
+      WHERE po.status = 'paid'
+        AND po.printed = TRUE
+        AND DATE(po.created_at AT TIME ZONE '${tz}') = $1
+        ${excludeReceivableOrders}
     `, [today]);
 
-    // Distribución por método de pago
+    // Distribución de cobros por fecha real de pago, no por fecha de venta.
     const paymentRes = await dbQuery(`
       SELECT pp.payment_method,
              COUNT(*)::int            AS cantidad,
              SUM(pp.amount)::numeric  AS monto
       FROM "${schema}".pos_payments pp
       JOIN "${schema}".pos_orders po ON pp.order_id = po.id
-      WHERE po.status = 'paid'
-        AND po.printed = TRUE
-        AND DATE(po.created_at AT TIME ZONE '${tz}') = $1
-        AND pp.status = 'completed'
+      WHERE pp.status = 'completed'
+        AND DATE(pp.paid_at AT TIME ZONE '${tz}') = $1
+        AND (po.printed = TRUE ${receivablePaymentCondition})
       GROUP BY pp.payment_method
       ORDER BY monto DESC
     `, [today]);
 
-    // Top 5 productos más vendidos hoy
+    // Top de productos de ventas pagadas y cuentas por cobrar creadas hoy.
     const topProductsRes = await dbQuery(`
       SELECT oi.product_name,
              SUM(oi.quantity)::int          AS cantidad,
              SUM(oi.line_total)::numeric    AS total
       FROM "${schema}".pos_order_items oi
       JOIN "${schema}".pos_orders po ON oi.order_id = po.id
-      WHERE po.status = 'paid'
-        AND po.printed = TRUE
+      WHERE (po.status = 'paid' AND po.printed = TRUE ${creditOrderCondition})
         AND DATE(po.created_at AT TIME ZONE '${tz}') = $1
       GROUP BY oi.product_name
       ORDER BY cantidad DESC
@@ -436,22 +463,28 @@ router.get('/stats', async (req, res) => {
       SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE '${tz}')::int AS hora,
              COUNT(*)::int              AS transacciones,
              SUM(total)::numeric        AS total
-      FROM "${schema}".pos_orders
-      WHERE status = 'paid'
-        AND printed = TRUE
-        AND DATE(created_at AT TIME ZONE '${tz}') = $1
+      FROM "${schema}".pos_orders po
+      WHERE (po.status = 'paid' AND po.printed = TRUE ${creditOrderCondition})
+        AND DATE(po.created_at AT TIME ZONE '${tz}') = $1
       GROUP BY hora
       ORDER BY hora ASC
     `, [today]);
 
     const summary = summaryRes.rows[0];
+    const salesTotal = Number(summary.total_ventas) + receivables.credit_sales_today;
+    const transactionCount = Number(summary.transacciones) + receivables.credit_accounts_today;
+    const collectedTotal = paymentRes.rows.reduce((total, row) => total + Number(row.monto || 0), 0);
 
     res.json({
       ok: true,
       data: {
-        transacciones:  summary.transacciones,
-        total_ventas:   parseFloat(summary.total_ventas),
-        ticket_promedio: parseFloat(summary.ticket_promedio),
+        transacciones: transactionCount,
+        total_ventas: salesTotal,
+        ticket_promedio: transactionCount > 0 ? salesTotal / transactionCount : 0,
+        ventas_cobradas: collectedTotal,
+        saldo_cuentas_por_cobrar: receivables.receivable_balance,
+        cuentas_por_cobrar: receivables.receivable_count,
+        credito_generado_hoy: receivables.credit_sales_today,
         pagos:          paymentRes.rows.map(r => ({
           method: r.payment_method,
           cantidad: r.cantidad,

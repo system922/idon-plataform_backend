@@ -2,8 +2,9 @@
 import { query } from '../config/database.js';
 
 class FIFOService {
-  constructor(schema) {
+  constructor(schema, client = null) {
     this.schema = schema;
+    this.dbQuery = client ? client.query.bind(client) : query;
   }
 
   /**
@@ -11,7 +12,7 @@ class FIFOService {
    */
   async registerSale(productId, orderId, quantity) {
     // 1. Obtener lotes activos (más antiguos primero)
-    const lots = await query(`
+    const lots = await this.dbQuery(`
       SELECT id, remaining_quantity, unit_cost, purchase_date
       FROM "${this.schema}".fifo_lots
       WHERE product_id = $1 
@@ -39,7 +40,7 @@ class FIFOService {
 
       // 3. Actualizar lote
       const newRemaining = lot.remaining_quantity - take;
-      await query(`
+      await this.dbQuery(`
         UPDATE "${this.schema}".fifo_lots
         SET remaining_quantity = $1, 
             is_active = $2,
@@ -64,7 +65,7 @@ class FIFOService {
     const notes = `Venta #${orderId} - FIFO: ${usedLots.length} lotes - Costo total: $${totalCost.toFixed(2)}`;
     
     // ✅ quantity negativo (salida), reference_id = orderId (UUID como texto)
-    const result = await query(`
+    const result = await this.dbQuery(`
         INSERT INTO "${this.schema}".inventory_movements (
         product_id,
         type,
@@ -92,7 +93,7 @@ class FIFOService {
    */
   async getOrderProfit(orderId) {
     // Total de la orden
-    const order = await query(`
+    const order = await this.dbQuery(`
       SELECT total, subtotal, tax_amount 
       FROM "${this.schema}".pos_orders 
       WHERE id = $1
@@ -103,7 +104,7 @@ class FIFOService {
     }
 
     // Costo total de los items vendidos
-    const cost = await query(`
+    const cost = await this.dbQuery(`
       SELECT 
         SUM(quantity * unit_cost) as total_cost,
         COUNT(*) as items_count
@@ -130,7 +131,7 @@ class FIFOService {
    */
   async getPeriodProfit(from, to) {
     // 1. Ventas totales del período
-    const sales = await query(`
+    const sales = await this.dbQuery(`
       SELECT 
         COALESCE(SUM(total), 0) as total_sales,
         COUNT(*) as total_orders
@@ -141,7 +142,7 @@ class FIFOService {
     `, [from, to]);
 
     // 2. Costo total de ventas (FIFO)
-    const cost = await query(`
+    const cost = await this.dbQuery(`
       SELECT 
         COALESCE(SUM(quantity * unit_cost), 0) as total_cost
       FROM "${this.schema}".inventory_movements
@@ -152,7 +153,7 @@ class FIFOService {
     `, [from + ' 00:00:00', to + ' 23:59:59']);
 
     // 3. Gastos operativos
-    const expenses = await query(`
+    const expenses = await this.dbQuery(`
       SELECT COALESCE(SUM(amount), 0) as total_expenses
       FROM "${this.schema}".expenses
       WHERE DATE(date) >= $1::DATE AND DATE(date) <= $2::DATE
@@ -182,7 +183,7 @@ class FIFOService {
    * Obtener detalle de ganancia por día
    */
   async getDailyProfit(from, to) {
-    const result = await query(`
+    const result = await this.dbQuery(`
       SELECT 
         DATE(created_at) as date,
         COALESCE(SUM(quantity * unit_cost), 0) as daily_cost,
@@ -203,7 +204,7 @@ class FIFOService {
    * Obtener stock actual con costo FIFO promedio
    */
   async getCurrentStockWithCost(productId) {
-    const lots = await query(`
+    const lots = await this.dbQuery(`
       SELECT 
         SUM(remaining_quantity) as total_quantity,
         AVG(unit_cost) as avg_cost

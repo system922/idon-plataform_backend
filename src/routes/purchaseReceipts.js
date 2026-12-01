@@ -631,7 +631,13 @@ router.post('/', authMiddleware, async (req, res) => {
       const finalPaymentReference = groupPaymentReference || payment_reference || null;
       const finalInvoiceNumber = groupInvoiceNumber || invoice_number || null;
       const finalDueDate = groupDueDate || due_date || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-      const finalAbonoAmount = Number(groupAbonoAmount) !== undefined ? Number(groupAbonoAmount) : (Number(abono_amount) || 0);
+      const finalAbonoAmount = (
+        groupAbonoAmount !== undefined &&
+        groupAbonoAmount !== null &&
+        groupAbonoAmount !== ''
+      )
+        ? Number(groupAbonoAmount)
+        : (Number(abono_amount) || 0);
       const finalIsPartial = groupIsPartial !== undefined ? groupIsPartial : (is_partial || false);
       
       const supplierCheck = await query(`
@@ -644,6 +650,18 @@ router.post('/', authMiddleware, async (req, res) => {
       
       const supplierName = supplierCheck.rows[0].name;
       const groupTotal = items.reduce((sum, item) => sum + (Number(item.line_total) || 0), 0);
+
+      if (!Number.isFinite(finalAbonoAmount) || finalAbonoAmount < 0) {
+        throw new Error(`El abono del proveedor ${supplierName} no puede ser negativo o inválido`);
+      }
+
+      if (finalAbonoAmount > groupTotal) {
+        throw new Error(`El abono del proveedor ${supplierName} no puede ser mayor al total`);
+      }
+
+      if (finalPaymentOption === 'pay_later' && finalAbonoAmount < groupTotal && !finalDueDate) {
+        throw new Error(`La fecha de vencimiento es obligatoria para la cuenta del proveedor ${supplierName}`);
+      }
       
       // ✅ Generar número de recepción con sufijo si hay múltiples proveedores
       let finalReceiptNumber;

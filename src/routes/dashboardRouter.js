@@ -1,6 +1,7 @@
 import express from 'express';
 import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
+import { getReceivableDashboardMetrics } from '../services/receivableDashboardMetrics.js';
 
 const router = express.Router();
 
@@ -109,30 +110,31 @@ router.get('/stats', async (req, res) => {
     const today = getEcuadorDate();
     console.log('📊 Estadísticas para fecha:', today);
 
-    // ── Ventas de hoy (pagadas) ────────────────────────────────────────────
+    // ── Cobros registrados hoy, independientemente del estado de la orden ──
     const salesRes = await query(`
       SELECT
-        COUNT(*)::INT AS tickets_count,
-        COALESCE(SUM(total), 0)::FLOAT AS total_cobrado
-      FROM "${schema}".pos_orders
-      WHERE status = 'paid'
-        AND DATE(created_at AT TIME ZONE 'America/Guayaquil') = $1
+        COUNT(DISTINCT order_id)::INT AS tickets_count,
+        COALESCE(SUM(amount), 0)::FLOAT AS total_cobrado
+      FROM "${schema}".pos_payments
+      WHERE status = 'completed'
+        AND DATE(paid_at AT TIME ZONE 'America/Guayaquil') = $1
     `, [today]);
 
-    console.log('Ventas hoy:', salesRes.rows[0]);
+    console.log('Cobros hoy:', salesRes.rows[0]);
 
-    // ── Ventas de los últimos 30 días ──────────────────────────────────────
+    // ── Cobros de los últimos 30 días según su fecha real ──────────────────
     const monthRes = await query(`
       SELECT 
-        COALESCE(SUM(total), 0)::FLOAT AS total,
-        COUNT(*)::INT AS count
-      FROM "${schema}".pos_orders
-      WHERE status = 'paid'
-        AND DATE(created_at AT TIME ZONE 'America/Guayaquil') >= ($1::date - INTERVAL '29 days')
-        AND DATE(created_at AT TIME ZONE 'America/Guayaquil') <= $1::date
+        COALESCE(SUM(amount), 0)::FLOAT AS total,
+        COUNT(DISTINCT order_id)::INT AS count
+      FROM "${schema}".pos_payments
+      WHERE status = 'completed'
+        AND DATE(paid_at AT TIME ZONE 'America/Guayaquil') >= ($1::date - INTERVAL '29 days')
+        AND DATE(paid_at AT TIME ZONE 'America/Guayaquil') <= $1::date
     `, [today]);
 
-    console.log('Ventas últimos 30 días:', monthRes.rows[0]);
+    console.log('Cobros últimos 30 días:', monthRes.rows[0]);
+    const receivables = await getReceivableDashboardMetrics(schema, today);
 
     // ── Gastos de hoy ───────────────────────────────────────────────────────
     let expensesTotal = 0;
@@ -148,21 +150,6 @@ router.get('/stats', async (req, res) => {
       console.error('Error al obtener gastos:', err);
     }
 
-    // ── Órdenes pendientes (TODOS excepto paid y draft) ──────────────────
-    let pendingCount = 0;
-    try {
-      const pendRes = await query(`
-        SELECT COUNT(*)::INT AS count
-        FROM "${schema}".pos_orders
-        WHERE status NOT IN ('paid', 'draft')
-          AND DATE(created_at AT TIME ZONE 'America/Guayaquil') = $1
-      `, [today]);
-      pendingCount = Number(pendRes.rows[0]?.count) || 0;
-      console.log('📊 Órdenes por cobrar hoy:', pendingCount);
-    } catch (err) {
-      console.error('Error al obtener pendientes:', err);
-    }
-
     const sales = salesRes.rows[0] || { tickets_count: 0, total_cobrado: 0 };
     const month = monthRes.rows[0] || { total: 0, count: 0 };
 
@@ -173,7 +160,11 @@ router.get('/stats', async (req, res) => {
         tickets_count:  Number(sales.tickets_count)  || 0,
         total_cobrado:  Number(sales.total_cobrado)  || 0,
         expenses_total: expensesTotal,
-        pending_count:  pendingCount,
+        pending_count:  receivables.receivable_count,
+        credit_sales_today: receivables.credit_sales_today,
+        credit_accounts_today: receivables.credit_accounts_today,
+        receivable_balance: receivables.receivable_balance,
+        receivable_count: receivables.receivable_count,
         sales_month:    Number(month.total) || 0,
         month_count:    Number(month.count) || 0,
         // Información de depuración
