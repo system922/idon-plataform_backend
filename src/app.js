@@ -42,6 +42,7 @@ import adminSettingsRoutes   from './routes/admin/settings.js';
 import adminAuditRoutes      from './routes/admin/audit.js';
 import adminTemplatesRoutes      from './routes/admin/templates.js';
 import adminEmailTemplatesRoutes from './routes/admin/emailTemplates.js';
+import adminVersionsRoutes from './routes/admin/versions.js';
 
 import catalogRoutes         from './routes/catalog.js';
 import navigationRoutes      from './routes/navigation.js';
@@ -253,6 +254,7 @@ app.use('/api/admin', ...authAdmin, adminSettingsRoutes);   // Global   → Conf
 app.use('/api/admin', ...authAdmin, adminAuditRoutes);      // Global   → Auditoría
 app.use('/api/admin', ...authAdmin, adminTemplatesRoutes);      // Sistema  → Plantillas de negocios
 app.use('/api/admin', ...authAdmin, adminEmailTemplatesRoutes); // Comercial → Plantillas de Email
+app.use('/api/admin', ...authAdmin, adminVersionsRoutes);      // Sistema   → Versiones de módulos
 app.use('/api/admin/businesses', ...authAdmin, adminBusinessesRoutes); 
 app.use('/api/admin/business-types',  ...authAdmin, adminbusinessTypesRoutes);  // Sistema → Tipos de Negocio
 

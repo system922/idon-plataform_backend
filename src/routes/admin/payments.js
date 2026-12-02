@@ -1,5 +1,5 @@
 import express from 'express';
-import { query } from '../../config/database.js';
+import { getClient, query } from '../../config/database.js';
 import logger from '../../utils/logger.js';
 import { sendGenericEmail } from '../../services/crmEmailService.js';
 import { issuePlatformPaymentInvoice } from '../../services/platformInvoiceService.js';
@@ -26,6 +26,58 @@ const addMonthsClamped = (date, months) => {
   targetMonth.setDate(Math.min(day, lastDay));
   return targetMonth;
 };
+
+// GET /api/admin/payments/pending
+router.get('/payments/pending', async (req, res, next) => {
+  try {
+    const { rows } = await query(`
+      SELECT
+        s.id AS id,
+        s.id AS sub_id,
+        s.business_id,
+        b.name AS business_name,
+        COALESCE(
+          NULLIF(BTRIM(CONCAT_WS(' ', bo.first_name, bo.last_name)), ''),
+          bo.email
+        ) AS client_name,
+        bo.email AS client_email,
+        s.total_amount AS amount,
+        s.next_billing_at AS due_date,
+        s.status AS subscription_status,
+        CASE
+          WHEN s.status = 'suspended' THEN 'suspended'
+          WHEN s.next_billing_at::date < CURRENT_DATE THEN 'overdue'
+          WHEN s.status = 'pending_activation' THEN 'pending'
+          ELSE 'due_soon'
+        END AS status,
+        s.next_billing_at::date - CURRENT_DATE AS days_remaining
+      FROM public.subscriptions s
+      JOIN public.businesses b ON b.id = s.business_id
+      LEFT JOIN public.business_users bu
+        ON bu.business_id = b.id AND bu.is_owner = TRUE
+      LEFT JOIN public.business_owners bo ON bo.user_id = bu.user_id
+      WHERE COALESCE(s.total_amount, 0) > 0
+        AND (
+          (
+            s.status = 'pending_activation'
+            AND (
+              s.next_billing_at IS NULL
+              OR s.next_billing_at::date <= CURRENT_DATE + 7
+            )
+          )
+          OR (
+            s.status IN ('active', 'suspended')
+            AND s.next_billing_at IS NOT NULL
+            AND s.next_billing_at::date <= CURRENT_DATE + 7
+          )
+        )
+      ORDER BY s.next_billing_at ASC NULLS FIRST, b.name ASC
+    `);
+    res.json({ ok: true, data: rows });
+  } catch (error) {
+    next(error);
+  }
+});
 
 // GET /api/admin/payments
 router.get('/payments', async (req, res, next) => {
@@ -600,6 +652,63 @@ router.post('/subscriptions/:subId/suspend', async (req, res, next) => {
     );
     res.json({ ok: true, message: 'Negocio suspendido' });
   } catch (e) { next(e); }
+});
+
+// POST /api/admin/subscriptions/:subId/reactivate
+router.post('/subscriptions/:subId/reactivate', async (req, res, next) => {
+  let client;
+  let transactionStarted = false;
+
+  try {
+    client = await getClient();
+    await client.query('BEGIN');
+    transactionStarted = true;
+
+    const { rows } = await client.query(
+      'SELECT business_id, status FROM public.subscriptions WHERE id = $1 FOR UPDATE',
+      [req.params.subId]
+    );
+
+    if (!rows.length) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(404).json({ ok: false, message: 'Suscripción no encontrada' });
+    }
+
+    if (rows[0].status !== 'suspended') {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({ ok: false, message: 'La suscripción no está suspendida' });
+    }
+
+    await client.query(
+      `UPDATE public.subscriptions
+       SET status = 'active', suspended_at = NULL, updated_at = NOW()
+       WHERE id = $1`,
+      [req.params.subId]
+    );
+    await client.query(
+      'UPDATE public.businesses SET is_active = TRUE, updated_at = NOW() WHERE id = $1',
+      [rows[0].business_id]
+    );
+
+    await client.query('COMMIT');
+    transactionStarted = false;
+
+    logger.info(`[REACTIVATE] Negocio reactivado subscription=${req.params.subId}`);
+    return res.json({ ok: true, message: 'Negocio reactivado correctamente' });
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        logger.error({ err: rollbackError, subscriptionId: req.params.subId }, 'No se pudo revertir la reactivación');
+      }
+    }
+    return next(error);
+  } finally {
+    if (client) client.release();
+  }
 });
 
 // POST /api/admin/email/send-template
