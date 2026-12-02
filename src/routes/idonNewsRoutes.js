@@ -57,6 +57,77 @@ router.get('/', authMiddleware, adminMiddleware, async (req, res, next) => {
 });
 
 /**
+ * POST /api/admin/idon-news
+ * Crea una nueva novedad
+ */
+router.post('/', authMiddleware, adminMiddleware, async (req, res, next) => {
+  try {
+    const {
+      title,
+      content,
+      type = 'announcement',
+      icon = 'megaphone',
+      image_url = null,
+      is_active = true,
+      is_highlight = false,
+      priority = 10,
+      starts_at,
+      ends_at = null,
+    } = req.body || {};
+
+    if (typeof title !== 'string' || !title.trim()) {
+      return res.status(400).json(errorResponse('El título es obligatorio', 400));
+    }
+    if (typeof content !== 'string' || !content.trim()) {
+      return res.status(400).json(errorResponse('El contenido es obligatorio', 400));
+    }
+    if (!NEWS_TYPES.includes(type)) {
+      return res.status(400).json(errorResponse('El tipo de novedad no es válido', 400));
+    }
+    if (typeof is_active !== 'boolean' || typeof is_highlight !== 'boolean') {
+      return res.status(400).json(errorResponse('El estado y el destacado deben ser valores booleanos', 400));
+    }
+
+    const numericPriority = Number(priority);
+    if (!Number.isFinite(numericPriority)) {
+      return res.status(400).json(errorResponse('La prioridad no es válida', 400));
+    }
+
+    const startsAt = starts_at ? new Date(starts_at) : new Date();
+    const endsAt = ends_at ? new Date(ends_at) : null;
+    if (Number.isNaN(startsAt.getTime()) || (endsAt && Number.isNaN(endsAt.getTime()))) {
+      return res.status(400).json(errorResponse('Las fechas de la novedad no son válidas', 400));
+    }
+
+    const result = await query(`
+      INSERT INTO public.idon_news (
+        title, content, type, icon, image_url, is_active, is_highlight,
+        priority, starts_at, ends_at, created_by
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      RETURNING *
+    `, [
+      title.trim(),
+      content.trim(),
+      type,
+      icon,
+      image_url,
+      is_active,
+      is_highlight,
+      numericPriority,
+      startsAt,
+      endsAt,
+      req.user.userId,
+    ]);
+
+    res.status(201).json(successResponse(result.rows[0], 'Novedad creada exitosamente', 201));
+  } catch (error) {
+    console.error('Error al crear novedad:', error);
+    next(error);
+  }
+});
+
+/**
  * GET /api/admin/IdonNews/active
  * Obtiene novedades activas para mostrar en el home (público)
  */
@@ -112,8 +183,8 @@ router.get('/:id', authMiddleware, adminMiddleware, async (req, res, next) => {
 });
 
 /**
- * POST /api/admin/IdonNews
- * Crea una nueva novedad
+ * POST /api/admin/idon-news/:id/image
+ * Sube la imagen de una novedad
  */
 router.post('/:id/image', authMiddleware, adminMiddleware, upload.single('image'), async (req, res, next) => {
   try {

@@ -42,11 +42,13 @@ router.get('/payments/pending', async (req, res, next) => {
         ) AS client_name,
         bo.email AS client_email,
         s.total_amount AS amount,
+        s.billing_period,
         s.next_billing_at AS due_date,
         s.status AS subscription_status,
+        latest_link.created_at AS last_link_at,
         CASE
-          WHEN s.status = 'suspended' THEN 'suspended'
           WHEN s.next_billing_at::date < CURRENT_DATE THEN 'overdue'
+          WHEN s.status = 'suspended' THEN 'suspended'
           WHEN s.status = 'pending_activation' THEN 'pending'
           ELSE 'due_soon'
         END AS status,
@@ -56,6 +58,13 @@ router.get('/payments/pending', async (req, res, next) => {
       LEFT JOIN public.business_users bu
         ON bu.business_id = b.id AND bu.is_owner = TRUE
       LEFT JOIN public.business_owners bo ON bo.user_id = bu.user_id
+      LEFT JOIN LATERAL (
+        SELECT p.created_at
+        FROM public.payphone_payment_links p
+        WHERE p.subscription_id = s.id
+        ORDER BY p.created_at DESC
+        LIMIT 1
+      ) latest_link ON TRUE
       WHERE COALESCE(s.total_amount, 0) > 0
         AND (
           (
@@ -73,6 +82,78 @@ router.get('/payments/pending', async (req, res, next) => {
         )
       ORDER BY s.next_billing_at ASC NULLS FIRST, b.name ASC
     `);
+    res.json({ ok: true, data: rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/admin/payments/:subId/collection-history
+router.get('/payments/:subId/collection-history', async (req, res, next) => {
+  try {
+    const { subId } = req.params;
+    const { rows: subscriptions } = await query(
+      'SELECT id FROM public.subscriptions WHERE id::text = $1',
+      [subId]
+    );
+    if (!subscriptions.length) {
+      return res.status(404).json({ ok: false, message: 'Suscripción no encontrada' });
+    }
+
+    const { rows } = await query(`
+      SELECT
+        events.id,
+        events.event_type,
+        events.event_at,
+        events.amount,
+        events.status,
+        events.title,
+        events.detail,
+        events.invoice_number,
+        events.invoice_status,
+        events.payment_url
+      FROM (
+        SELECT
+          bh.id::text AS id,
+          'payment'::text AS event_type,
+          bh.billing_date AS event_at,
+          COALESCE(bh.amount, 0)::numeric AS amount,
+          bh.status::text AS status,
+          CASE bh.status
+            WHEN 'paid' THEN 'Pago registrado'
+            WHEN 'overdue' THEN 'Pago vencido'
+            WHEN 'cancelled' THEN 'Cobro cancelado'
+            ELSE 'Cobro pendiente'
+          END AS title,
+          NULLIF(CONCAT_WS(' · ',
+            NULLIF(BTRIM(bh.payment_method), ''),
+            NULLIF(BTRIM(bh.reference), ''),
+            NULLIF(BTRIM(bh.notes), '')
+          ), '') AS detail,
+          bh.invoice_number::text AS invoice_number,
+          bh.invoice_status::text AS invoice_status,
+          NULL::text AS payment_url
+        FROM public.billing_history bh
+        WHERE bh.subscription_id::text = $1
+
+        UNION ALL
+
+        SELECT
+          p.client_transaction_id::text AS id,
+          'payment_link'::text AS event_type,
+          p.created_at AS event_at,
+          (p.amount::numeric / 100) AS amount,
+          'generated'::text AS status,
+          'Enlace de pago generado'::text AS title,
+          ('Transacción ' || p.client_transaction_id)::text AS detail,
+          NULL::text AS invoice_number,
+          NULL::text AS invoice_status,
+          p.payment_url::text AS payment_url
+        FROM public.payphone_payment_links p
+        WHERE p.subscription_id::text = $1
+      ) events
+      ORDER BY events.event_at DESC NULLS LAST
+    `, [subId]);
     res.json({ ok: true, data: rows });
   } catch (error) {
     next(error);

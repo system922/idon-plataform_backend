@@ -203,6 +203,7 @@ app.use('/api/notifications',         ...authBusiness, notificationsEmailRoutes)
 app.use('/api/purchase-orders',       ...authBusiness, purchaseOrdersRoutes);
 app.use('/api/purchase-receipts',     ...authBusiness, purchaseReceiptsRoutes);
 
+app.use('/api/admin/idon-news',       idonNewsRoutes);
 app.use('/api/admin/IdonNews',        idonNewsRoutes);
 
 app.use('/api/reports',             ...authBusiness, reportsRoutes);
