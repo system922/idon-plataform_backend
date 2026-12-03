@@ -8,6 +8,7 @@ import {
 import { query, getClient } from '../config/database.js';
 import logger from '../utils/logger.js';
 import { sendInvoiceEmail } from './emailService.js';
+import cloudinary from '../config/cloudinary.js';
 
 const CONFIG_FIELDS = [
   'ruc', 'razon_social', 'nombre_comercial', 'direccion_matriz',
@@ -131,6 +132,25 @@ export async function savePlatformEinvoicingConfig(data) {
   });
   const assignments = CONFIG_FIELDS.map((field, index) => `${field} = COALESCE($${index + 1}, ${field})`).join(', ');
   const { rows } = await query(`UPDATE public.platform_einvoice_config SET ${assignments}, updated_at = NOW() WHERE id = 1 RETURNING *`, values);
+  return rows[0] || null;
+}
+
+export async function uploadPlatformEinvoicingLogo(buffer) {
+  const { secure_url: logoUrl } = await new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder: 'idon/platform', public_id: 'einvoice_logo', overwrite: true, invalidate: true, resource_type: 'image' },
+      (error, result) => {
+        if (error) return reject(error);
+        if (!result?.secure_url) return reject(new Error('Cloudinary no devolvió la URL del logo'));
+        resolve(result);
+      }
+    );
+    stream.end(buffer);
+  });
+  const { rows } = await query(
+    'UPDATE public.platform_einvoice_config SET logo_url = $1, updated_at = NOW() WHERE id = 1 RETURNING *',
+    [logoUrl]
+  );
   return rows[0] || null;
 }
 

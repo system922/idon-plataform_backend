@@ -32,6 +32,20 @@ router.put('/einvoicing/config', async (req, res, next) => {
   }
 });
 
+router.post('/einvoicing/config/logo', upload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ ok: false, message: 'Se requiere una imagen' });
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(req.file.mimetype)) {
+      return res.status(400).json({ ok: false, message: 'El logo debe ser PNG, JPG o WebP' });
+    }
+
+    const updated = await platformEinvoicingService.uploadPlatformEinvoicingLogo(req.file.buffer);
+    res.json({ ok: true, data: safeConfig(updated) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/einvoicing/config/signature', upload.single('file'), async (req, res, next) => {
   try {
     if (!req.file) return res.status(400).json({ ok: false, message: 'Se requiere el archivo .p12' });
