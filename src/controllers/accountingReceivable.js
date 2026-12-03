@@ -1,5 +1,11 @@
 import { query, getClient } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
+import {
+  sendReceivableCreatedEmail,
+  sendReceivablePaymentEmail,
+  sendReceivableSettledEmail,
+} from '../services/receivableEmailService.js';
+import { validatePaymentEntries } from '../services/receivablePaymentUtils.js';
 
 // ─── Helper para asegurar la tabla ──────────────────────────────────────────
 async function ensureReceivablesTable(schema) {
@@ -21,6 +27,14 @@ async function ensureReceivablesTable(schema) {
       updated_at TIMESTAMPTZ DEFAULT NOW()
     )
   `);
+}
+
+async function getBusinessName(schema) {
+  const result = await query(
+    'SELECT name FROM public.businesses WHERE schema_name=$1',
+    [schema]
+  );
+  return result.rows[0]?.name || 'IDON';
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -349,9 +363,13 @@ export const createReceivable = async (req, res) => {
     if (!amount || amount <= 0) return res.status(400).json({ success: false, error: 'Monto requerido' });
 
     let cName = customer_name;
-    if (customer_id && !cName) {
-      const cRes = await query(`SELECT name FROM "${schema}".customers WHERE id=$1`, [customer_id]);
-      if (cRes.rows.length) cName = cRes.rows[0].name;
+    let customerEmail = null;
+    if (customer_id) {
+      const cRes = await query(`SELECT name, email FROM "${schema}".customers WHERE id=$1`, [customer_id]);
+      if (cRes.rows.length) {
+        cName = cName || cRes.rows[0].name;
+        customerEmail = cRes.rows[0].email?.trim() || null;
+      }
     }
 
     const result = await query(`
@@ -360,6 +378,25 @@ export const createReceivable = async (req, res) => {
       VALUES ($1,$2,$3,$4,0,$4,$5,$6,'pending',$7,$8)
       RETURNING *
     `, [orderNum, customer_id || null, cName || 'Sin cliente', amount, issue_date || new Date(), due_date || null, description || null, notes || null]);
+
+    if (customerEmail) {
+      try {
+        await sendReceivableCreatedEmail({
+          to: customerEmail,
+          customerName: cName,
+          businessName: await getBusinessName(schema),
+          amount: result.rows[0].amount,
+          dueDate: result.rows[0].due_date,
+          description: result.rows[0].description,
+          receivableId: result.rows[0].id,
+          receivable: result.rows[0],
+        });
+      } catch (emailError) {
+        console.warn('Cuenta por cobrar creada, pero no se pudo enviar la notificación:', emailError);
+      }
+    } else {
+      console.warn(`Cuenta por cobrar #${result.rows[0].id} creada sin email de cliente; notificación omitida`);
+    }
 
     res.status(201).json({ success: true, data: result.rows[0] });
   } catch (err) {
@@ -588,6 +625,35 @@ export const deleteReceivable = async (req, res) => {
   }
 };
 
+export const getReceivablePayments = async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const { id } = req.params;
+    const receivable = await query(
+      `SELECT id FROM "${schema}".accounts_receivable WHERE id=$1`,
+      [id]
+    );
+    if (!receivable.rows.length) {
+      return res.status(404).json({ success: false, error: 'Cuenta no encontrada' });
+    }
+
+    const result = await query(`
+      SELECT rp.id, rp.receivable_id, rp.amount, rp.payment_method, rp.reference_number,
+             rp.user_id, rp.notes, rp.paid_at, rp.created_at,
+             concat_ws(' ', u.first_name, u.last_name) AS registered_by_name
+      FROM "${schema}".receivable_payments rp
+      LEFT JOIN "${schema}".users u ON u.id=rp.user_id
+      WHERE rp.receivable_id=$1
+      ORDER BY rp.paid_at DESC, rp.created_at DESC, rp.id DESC
+    `, [id]);
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Error al obtener historial de pagos:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+};
+
 export const addPaymentToReceivable = async (req, res) => {
   const client = await getClient();
   try {
@@ -600,12 +666,20 @@ export const addPaymentToReceivable = async (req, res) => {
       amount,
       reference_number,
       user_id,
+      notes,
       update_order = false,
       payments = [],
     } = req.body;
+    const paymentUserId = req.user?.id || req.user?.userId || user_id || null;
     const paymentAmount = Number(amount);
+    const hasPaymentDetails = Array.isArray(payments) && payments.length > 0;
 
-    if (!payment_method || !Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+    if (
+      (payments !== undefined && !Array.isArray(payments)) ||
+      (!payment_method && !hasPaymentDetails) ||
+      !Number.isFinite(paymentAmount) ||
+      paymentAmount <= 0
+    ) {
       return res.status(400).json({ success: false, error: 'Monto y método de pago requeridos' });
     }
 
@@ -640,22 +714,26 @@ export const addPaymentToReceivable = async (req, res) => {
       relatedOrderId = orderResult.rows[0]?.id || null;
     }
 
-    if (update_order && relatedOrderId) {
-      const paymentDetails = Array.isArray(payments) && payments.length
-        ? payments
-        : [{ method: payment_method, amount: paymentAmount, reference_number }];
-      const recordedTotal = paymentDetails.reduce((sum, payment) => sum + (Number(payment?.amount) || 0), 0);
-      if (paymentDetails.some(payment =>
-        !payment ||
-        !['cash', 'card', 'transfer'].includes(payment.method) ||
-        !Number.isFinite(Number(payment.amount)) ||
-        Number(payment.amount) <= 0
-      ) || Math.abs(recordedTotal - paymentAmount) > 0.01) {
+    let paymentEntries = hasPaymentDetails ? payments : [{
+      method: payment_method,
+      amount: paymentAmount,
+      reference_number,
+      notes,
+    }];
+    if (hasPaymentDetails || (update_order && relatedOrderId)) {
+      if (!hasPaymentDetails) {
+        paymentEntries = [{ method: payment_method, amount: paymentAmount, reference_number, notes }];
+      }
+      const validatedEntries = validatePaymentEntries(paymentEntries, paymentAmount);
+      if (!validatedEntries) {
         await client.query('ROLLBACK');
         return res.status(400).json({ success: false, error: 'El detalle de pagos no coincide con el monto abonado' });
       }
+      paymentEntries = validatedEntries;
+    }
 
-      for (const payment of paymentDetails) {
+    if (update_order && relatedOrderId) {
+      for (const payment of paymentEntries) {
         await client.query(`
           INSERT INTO "${schema}".pos_payments
             (order_id, payment_method, amount, reference_number, status, paid_at)
@@ -667,6 +745,21 @@ export const addPaymentToReceivable = async (req, res) => {
           payment.reference_number || null,
         ]);
       }
+    }
+
+    for (const payment of paymentEntries) {
+      await client.query(`
+        INSERT INTO "${schema}".receivable_payments
+          (receivable_id, amount, payment_method, reference_number, user_id, notes, paid_at)
+        VALUES ($1, $2, $3, $4, $5, $6, NOW())
+      `, [
+        id,
+        Number(payment.amount),
+        payment.method || payment_method,
+        payment.reference_number || reference_number || null,
+        paymentUserId,
+        payment.notes || notes || null,
+      ]);
     }
 
     const oldPaidAmount = Number(rec.paid_amount) || 0;
@@ -705,6 +798,22 @@ export const addPaymentToReceivable = async (req, res) => {
       `SELECT * FROM "${schema}".accounts_receivable WHERE id = $1`,
       [id]
     );
+    const customerResult = rec.customer_id
+      ? await client.query(`SELECT name, email FROM "${schema}".customers WHERE id=$1`, [rec.customer_id])
+      : { rows: [] };
+    const paymentHistory = await client.query(`
+      SELECT rp.id, rp.receivable_id, rp.amount, rp.payment_method, rp.reference_number,
+             rp.user_id, rp.notes, rp.paid_at, rp.created_at,
+             concat_ws(' ', u.first_name, u.last_name) AS registered_by_name
+      FROM "${schema}".receivable_payments rp
+      LEFT JOIN "${schema}".users u ON u.id=rp.user_id
+      WHERE rp.receivable_id=$1
+      ORDER BY rp.paid_at DESC, rp.created_at DESC, rp.id DESC
+      LIMIT 5
+    `, [id]);
+    const paymentMethodSummary = [...new Set(
+      paymentEntries.map(payment => payment.method || payment_method)
+    )].join(', ');
 
     // Registrar auditoría - record_id = null
     await client.query(`
@@ -712,16 +821,45 @@ export const addPaymentToReceivable = async (req, res) => {
       (user_id, table_name, action, record_id, old_values, new_values, description, created_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
     `, [
-      user_id || null,
+      paymentUserId,
       'accounts_receivable',
       'UPDATE',
       null,  // ← record_id como NULL
       oldValues,
       updatedRecord.rows[0],
-      `Pago registrado - Cuenta #${rec.order_number || id} - Monto: $${paymentAmount.toFixed(2)} - Método: ${payment_method} - Nuevo saldo: $${newBalance.toFixed(2)}`
+      `Pago registrado - Cuenta #${rec.order_number || id} - Monto: $${paymentAmount.toFixed(2)} - Método: ${paymentMethodSummary} - Nuevo saldo: $${newBalance.toFixed(2)}`
     ]);
 
     await client.query('COMMIT');
+    const customerEmail = customerResult.rows[0]?.email?.trim() || null;
+    if (customerEmail) {
+      try {
+        const businessName = await getBusinessName(schema);
+        await sendReceivablePaymentEmail({
+          to: customerEmail,
+          customerName: customerResult.rows[0].name || rec.customer_name,
+          businessName,
+          receivableId: id,
+          recentPayments: paymentHistory.rows,
+          paymentAmount,
+          paidAt: paymentHistory.rows[0]?.paid_at || new Date(),
+          pendingBalance: updatedRecord.rows[0].balance,
+        });
+        if (newBalance <= 0) {
+          await sendReceivableSettledEmail({
+            to: customerEmail,
+            customerName: customerResult.rows[0].name || rec.customer_name,
+            businessName,
+            receivableId: id,
+            totalPaid: updatedRecord.rows[0].paid_amount,
+          });
+        }
+      } catch (emailError) {
+        console.warn('Pago registrado, pero no se pudo enviar la notificación:', emailError);
+      }
+    } else {
+      console.warn(`Pago de cuenta por cobrar #${id} registrado sin email de cliente; notificación omitida`);
+    }
     res.json({ 
       success: true, 
       message: 'Pago registrado exitosamente',
@@ -764,11 +902,14 @@ export const createAccountingCustomer = async (req, res) => {
     const schema = await getSchemaName(req);
     const { name, email, phone, document_type, document_number, address } = req.body;
     if (!name?.trim()) return res.status(400).json({ success: false, error: 'Nombre requerido' });
+    if (typeof email !== 'string' || !email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return res.status(400).json({ success: false, error: 'Email válido requerido' });
+    }
 
     const result = await query(`
       INSERT INTO "${schema}".customers (name, email, phone, document_type, document_number, address, is_active)
       VALUES ($1,$2,$3,$4,$5,$6,true) RETURNING *
-    `, [name, email || null, phone || null, document_type || null, document_number || null, address || null]);
+    `, [name, email.trim(), phone || null, document_type || null, document_number || null, address || null]);
 
     res.status(201).json({ success: true, data: result.rows[0] });
   } catch (err) {

@@ -349,6 +349,9 @@ router.post('/', authMiddleware, async (req, res) => {
     if (!nombre || !cedula) {
       return res.status(400).json({ success: false, error: 'Nombre y cédula son requeridos' });
     }
+    if (typeof email !== 'string' || !email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return res.status(400).json({ success: false, error: 'Email válido requerido' });
+    }
 
     const existing = await query(
       `SELECT id FROM "${schema}".customers WHERE document_number = $1`,
@@ -366,7 +369,7 @@ router.post('/', authMiddleware, async (req, res) => {
          (name, email, phone, document_number, document_type, address, notes, is_active, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, true, NOW())
        RETURNING id, name, email, phone, document_number, document_type, address, notes, is_active`,
-      [nombre, email || null, phone || null, cedula, document_type, address || null, notes || null]
+      [nombre, email.trim(), phone || null, cedula, document_type, address || null, notes || null]
     );
 
     emitToBusiness(req.headers['x-business-id'] || req.user?.businessId, 'data_changed', { entity: 'customers', action: 'created' });

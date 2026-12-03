@@ -17,6 +17,7 @@ router.get('/receivables/export', accountingController.exportReceivablesCSV);
 router.post('/receivables', accountingController.createReceivable);
 router.put('/receivables/:id', accountingController.updateReceivable);
 router.delete('/receivables/:id', accountingController.deleteReceivable);
+router.get('/receivables/:id/payments', accountingController.getReceivablePayments);
 router.post('/receivables/:id/payments', accountingController.addPaymentToReceivable);
 
 // ─── Clientes para el módulo de contabilidad ─────────────────

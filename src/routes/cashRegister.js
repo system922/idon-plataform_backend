@@ -192,7 +192,6 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
       remarks,
       cashDenominationCount,
       coinsDenominationCount,
-      closing_user_id,
       cash_system,
       transfer_system,
       card_system,
@@ -206,7 +205,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
     } = req.body;
 
     const closingDate = date || ecuadorToday();
-    const userId = closing_user_id || req.user?.id || req.user?.userId;
+    const userId = req.user?.id || req.user?.userId;
     const TZ = 'America/Guayaquil';
 
     if (!userId) {
@@ -223,7 +222,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
     );
 
     const existingClose = await client.query(
-      `SELECT id FROM "${schema}".cash_register_closing 
+      `SELECT * FROM "${schema}".cash_register_closing
        WHERE closing_date = $1 AND closing_user_id = $2
        LIMIT 1
        FOR UPDATE`,
@@ -235,7 +234,8 @@ router.post('/closing', authMiddleware, businessContextMiddleware, async (req, r
       transactionStarted = false;
       return res.status(409).json({ 
         error: 'Ya existe un cierre de caja para hoy para este usuario',
-        closing_id: existingClose.rows[0].id
+        closing_id: existingClose.rows[0].id,
+        existingClose: existingClose.rows[0]
       });
     }
 

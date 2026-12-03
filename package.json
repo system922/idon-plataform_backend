@@ -9,6 +9,7 @@
     "dev": "nodemon src/index.js",
     "migrate:control-plane": "node src/db/migrate.js control-plane",
     "migrate:tenant": "node src/db/migrate.js tenant",
+    "migrate:all": "node src/db/migrate.js all",
     "seed": "node src/db/seed.js",
     "postinstall": "node scripts/patch-osodreamer.js"
   },

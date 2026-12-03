@@ -120,6 +120,7 @@ export const migrateTenantModule = async (client, schemaName, moduleName) => {
       
       logger.info(`Ejecutando migración: ${moduleName}/${file}`);
       
+      await client.query('SAVEPOINT tenant_migration_file');
       try {
         await client.query(processedSql);
         await client.query(
@@ -128,10 +129,12 @@ export const migrateTenantModule = async (client, schemaName, moduleName) => {
            ON CONFLICT (version) DO NOTHING`,
           [version, moduleName, file]
         );
+        await client.query('RELEASE SAVEPOINT tenant_migration_file');
         logger.info(`Migración completada: ${file}`);
       } catch (err) {
-        // Si el error es porque la tabla no existe, omitir y continuar
         if (err.message && err.message.includes('does not exist')) {
+          await client.query('ROLLBACK TO SAVEPOINT tenant_migration_file');
+          await client.query('RELEASE SAVEPOINT tenant_migration_file');
           logger.warn(`Tabla no existe en ${moduleName}/${file}, omitiendo: ${err.message}`);
           continue;
         }
@@ -223,29 +226,62 @@ export const rollbackTenant = async (schemaName) => {
 };
 
 // ============================================================
+// MIGRAR TODOS LOS TENANTS ACTIVOS
+// ============================================================
+const migrateActiveTenants = async ({ expectedCount, receivablesOnly = false } = {}) => {
+  const tenants = await query(receivablesOnly ? `
+    SELECT b.schema_name
+    FROM public.businesses b
+    WHERE b.is_active = true
+      AND b.schema_name IS NOT NULL
+      AND to_regclass(format('%I.%I', b.schema_name, 'accounts_receivable')) IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.business_modules bm
+        JOIN public.modules m ON bm.module_id = m.id
+        WHERE bm.business_id = b.id
+          AND bm.is_active = true
+          AND m.code = 'odontologia'
+      )
+    ORDER BY b.schema_name
+  ` : `
+    SELECT schema_name
+    FROM public.businesses
+    WHERE is_active = true AND schema_name IS NOT NULL
+    ORDER BY schema_name
+  `);
+
+  if (expectedCount !== undefined && tenants.rows.length !== expectedCount) {
+    throw new Error(
+      `Se esperaban ${expectedCount} tenants en el alcance seleccionado, pero se encontraron ${tenants.rows.length}; no se aplicó ninguna migración`
+    );
+  }
+
+  logger.info(`Tenants seleccionados para migrar: ${tenants.rows.map(tenant => tenant.schema_name).join(', ')}`);
+  for (const tenant of tenants.rows) {
+    await migrateTenant(tenant.schema_name);
+  }
+
+  logger.info(`Migraciones tenant completadas para ${tenants.rows.length} tenants`);
+};
+
+// ============================================================
 // MAIN - EJECUTAR MIGRACIONES
 // ============================================================
-const run = async () => {
+const run = async (mode = 'all') => {
   try {
-    // Primero migrar control plane
-    await migrateControlPlane();
-    
-    // Luego migrar tenants existentes
-    const tenants = await query(`
-      SELECT schema_name FROM public.businesses WHERE is_active = true
-    `);
-    
-    for (const tenant of tenants.rows) {
-      if (tenant.schema_name) {
-        try {
-          await migrateTenant(tenant.schema_name);
-        } catch (err) {
-          logger.error(`Error migrando tenant ${tenant.schema_name}:`, err.message);
-        }
-      }
+    if (mode === 'tenant') {
+      await migrateActiveTenants({ expectedCount: 4, receivablesOnly: true });
+    } else if (mode === 'control-plane') {
+      await migrateControlPlane();
+    } else if (mode === 'all') {
+      await migrateControlPlane();
+      await migrateActiveTenants();
+    } else {
+      throw new Error(`Modo de migración desconocido: ${mode}. Usa tenant, control-plane o all.`);
     }
-    
-    logger.info('Todas las migraciones completadas');
+
+    logger.info(`Migraciones completadas (modo: ${mode})`);
     process.exit(0);
   } catch (error) {
     logger.error('Error en migraciones:', error);
@@ -255,5 +291,5 @@ const run = async () => {
 
 // Ejecutar si se llama directamente
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  run();
+  run(process.argv[2] || 'all');
 }
