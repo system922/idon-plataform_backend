@@ -687,9 +687,15 @@ export const getReceivablePayments = async (req, res) => {
     const result = await query(`
       SELECT rp.id, rp.receivable_id, rp.amount, rp.payment_method, rp.reference_number,
              rp.user_id, rp.notes, rp.paid_at, rp.created_at,
-             concat_ws(' ', u.first_name, u.last_name) AS registered_by_name
+             COALESCE(
+               NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''),
+               NULLIF(BTRIM(CONCAT_WS(' ', pu.first_name, pu.last_name)), ''),
+               NULLIF(BTRIM(CONCAT_WS(' ', au.first_name, au.last_name)), '')
+             ) AS registered_by_name
       FROM "${schema}".receivable_payments rp
       LEFT JOIN "${schema}".users u ON u.id=rp.user_id
+      LEFT JOIN public.users pu ON pu.id=rp.user_id
+      LEFT JOIN public.admin_users au ON au.id=rp.user_id
       WHERE rp.receivable_id=$1
       ORDER BY rp.paid_at DESC, rp.created_at DESC, rp.id DESC
     `, [id]);
