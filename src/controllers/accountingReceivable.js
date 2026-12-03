@@ -362,6 +362,7 @@ export const createReceivable = async (req, res) => {
       customer_id,
       customer_name,
       customer_email: providedCustomerEmail,
+      customer_document: providedCustomerDocument,
       amount,
       issue_date,
       due_date,
@@ -375,11 +376,13 @@ export const createReceivable = async (req, res) => {
 
     let cName = customer_name;
     let customerEmail = typeof providedCustomerEmail === 'string' ? providedCustomerEmail.trim() : null;
+    let customerDocument = providedCustomerDocument || null;
     if (customer_id) {
-      const cRes = await query(`SELECT name, email FROM "${schema}".customers WHERE id=$1`, [customer_id]);
+      const cRes = await query(`SELECT name, email, document_number FROM "${schema}".customers WHERE id=$1`, [customer_id]);
       if (cRes.rows.length) {
         cName = cName || cRes.rows[0].name;
         customerEmail = cRes.rows[0].email?.trim() || customerEmail;
+        customerDocument = customerDocument || cRes.rows[0].document_number;
       }
     }
 
@@ -396,7 +399,11 @@ export const createReceivable = async (req, res) => {
           to: customerEmail,
           customerName: cName,
           businessName: await getBusinessName(schema),
+          accountNumber: result.rows[0].order_number || result.rows[0].id,
+          customerDocument,
           amount: result.rows[0].amount,
+          paidAmount: result.rows[0].paid_amount,
+          pendingBalance: result.rows[0].balance,
           dueDate: result.rows[0].due_date,
           description: result.rows[0].description,
           receivableId: result.rows[0].id,
@@ -472,7 +479,7 @@ export const createReceivableFromOrder = async (req, res) => {
     await client.query('BEGIN');
 
     const customerResult = customer_id
-      ? await client.query(`SELECT name, email FROM "${schema}".customers WHERE id=$1`, [customer_id])
+      ? await client.query(`SELECT name, email, document_number FROM "${schema}".customers WHERE id=$1`, [customer_id])
       : { rows: [] };
     const receivableCustomerName = customerResult.rows[0]?.name || customer_name || 'CLIENTE SIN NOMBRE';
     const fallbackCustomerEmail = typeof customer_email === 'string' ? customer_email.trim() : '';
@@ -539,7 +546,11 @@ export const createReceivableFromOrder = async (req, res) => {
           to: customerEmail,
           customerName: receivableCustomerName,
           businessName: await getBusinessName(schema),
+          accountNumber: receivable.order_number || receivable.id,
+          customerDocument: customerResult.rows[0]?.document_number || customer_document || null,
           amount: receivable.amount,
+          paidAmount: receivable.paid_amount,
+          pendingBalance: receivable.balance,
           dueDate: receivable.due_date,
           description: receivable.description,
           receivableId: receivable.id,

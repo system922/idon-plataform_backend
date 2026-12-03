@@ -38,6 +38,17 @@ function formatDate(value) {
   }).format(date);
 }
 
+function formatPaymentMethod(value) {
+  const method = String(value || '').trim();
+  const translations = {
+    cash: 'Efectivo',
+    card: 'Tarjeta',
+    transfer: 'Transferencia',
+    legacy: 'Pago histórico',
+  };
+  return translations[method.toLowerCase()] || method || '—';
+}
+
 function makeAccountUrl(frontendUrl) {
   return `${frontendUrl.replace(/\/+$/, '')}${RECEIVABLES_URL}`;
 }
@@ -60,15 +71,67 @@ function accountButton(frontendUrl) {
   return `<p style="margin:24px 0"><a href="${url}" style="display:inline-block;padding:12px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:4px">Ver cuenta</a></p>`;
 }
 
-function buildReceivableCreatedHtml({ customerName, businessName, amount, dueDate, description, frontendUrl }) {
+function buildReceivableCreatedHtml({
+  customerName,
+  businessName,
+  receivableId,
+  accountNumber,
+  customerDocument,
+  amount,
+  paidAmount,
+  pendingBalance,
+  dueDate,
+  description,
+}) {
+  const settled = Number.isFinite(Number(pendingBalance)) && Number(pendingBalance) <= 0;
   const content = `
-    <h2>Hola ${escapeHtml(customerName || 'cliente')}</h2>
-    <p>Se creó una cuenta por cobrar a tu nombre.</p>
-    <p><strong>Monto total:</strong> ${formatMoney(amount)}</p>
-    <p><strong>Fecha de vencimiento:</strong> ${formatDate(dueDate)}</p>
-    <p><strong>Descripción:</strong> ${escapeHtml(description || 'Cuenta por cobrar')}</p>
-    ${accountButton(frontendUrl)}`;
-  return emailLayout(businessName, content);
+    <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#1e293b">
+      <div style="background:#ff8c42;padding:24px 28px;border-radius:10px 10px 0 0">
+        <h2 style="color:#fff;margin:0;font-size:20px">${escapeHtml(businessName)}</h2>
+        <p style="color:#e0d9ff;margin:4px 0 0;font-size:13px">Cuenta por cobrar registrada</p>
+      </div>
+      <div style="background:#f8fafc;padding:24px 28px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 10px 10px">
+        <p style="margin:0 0 8px">Estimado/a <strong>${escapeHtml(customerName || 'cliente')}</strong>,</p>
+        <p style="margin:0 0 20px;color:#475569;font-size:14px">
+          Se registró una cuenta por cobrar a tu nombre. Aquí tienes el detalle:
+        </p>
+        <table style="width:100%;font-size:13px;border-collapse:collapse">
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">N° Cuenta / Orden</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;font-weight:700;color:#6842fe">${escapeHtml(accountNumber || receivableId || '—')}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">RUC / CI</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0">${escapeHtml(customerDocument || '—')}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Monto total</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;font-weight:800;color:#059669">${formatMoney(amount)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">Abono inicial</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0">${formatMoney(paidAmount)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Saldo pendiente</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;font-weight:700">${formatMoney(pendingBalance)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">Fecha de vencimiento</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0">${formatDate(dueDate)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Descripción</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0">${escapeHtml(description || 'Cuenta por cobrar')}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">Estado</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:700;color:${settled ? '#15803d' : '#b45309'}">${settled ? '✓ Saldada' : 'Pendiente'}</td>
+          </tr>
+        </table>
+      </div>
+    </div>`;
+  return content;
 }
 
 function buildPaymentRegisteredHtml({
@@ -100,7 +163,7 @@ function buildPaymentRegisteredHtml({
           <tr>
             <td style="padding:7px 8px;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${formatDate(payment.paid_at)}</td>
             <td style="padding:7px 8px;text-align:right;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${formatMoney(payment.amount)}</td>
-            <td style="padding:7px 8px;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${escapeHtml(payment.payment_method || '—')}</td>
+            <td style="padding:7px 8px;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${escapeHtml(formatPaymentMethod(payment.payment_method))}</td>
             <td style="padding:7px 8px;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${escapeHtml(payment.reference_number || '—')}</td>
           </tr>`).join('')}
         </tbody>
@@ -151,7 +214,7 @@ function buildPaymentRegisteredHtml({
           </tr>
           <tr>
             <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Método de pago</td>
-            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0">${escapeHtml(paymentMethod || '—')}</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0">${escapeHtml(formatPaymentMethod(paymentMethod))}</td>
           </tr>
           ${referenceRow}
           <tr>
@@ -257,7 +320,7 @@ export function createReceivableEmailService({
       return send({
         to: data.to,
         subject: `Nueva cuenta por cobrar${number} - ${subjectBusinessName}`,
-        html: buildReceivableCreatedHtml({ ...data, businessName, frontendUrl: getFrontendUrl() }),
+        html: buildReceivableCreatedHtml({ ...data, businessName }),
       });
     },
     sendReceivablePaymentEmail(data) {
