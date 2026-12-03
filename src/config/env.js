@@ -17,3 +17,8 @@ export default {
     .map(o => o.trim())
     .filter(Boolean),
 };
+
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.error('❌ FATAL: JWT_SECRET no configurado en producción');
+  process.exit(1);
+}
