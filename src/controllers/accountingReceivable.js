@@ -358,17 +358,28 @@ export const createReceivable = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     await ensureReceivablesTable(schema);
-    const { customer_id, customer_name, amount, issue_date, due_date, description, notes, order_number, invoice_number } = req.body;
+    const {
+      customer_id,
+      customer_name,
+      customer_email: providedCustomerEmail,
+      amount,
+      issue_date,
+      due_date,
+      description,
+      notes,
+      order_number,
+      invoice_number,
+    } = req.body;
     const orderNum = order_number || invoice_number || null;
     if (!amount || amount <= 0) return res.status(400).json({ success: false, error: 'Monto requerido' });
 
     let cName = customer_name;
-    let customerEmail = null;
+    let customerEmail = typeof providedCustomerEmail === 'string' ? providedCustomerEmail.trim() : null;
     if (customer_id) {
       const cRes = await query(`SELECT name, email FROM "${schema}".customers WHERE id=$1`, [customer_id]);
       if (cRes.rows.length) {
         cName = cName || cRes.rows[0].name;
-        customerEmail = cRes.rows[0].email?.trim() || null;
+        customerEmail = cRes.rows[0].email?.trim() || customerEmail;
       }
     }
 
@@ -460,6 +471,12 @@ export const createReceivableFromOrder = async (req, res) => {
 
     await client.query('BEGIN');
 
+    const customerResult = customer_id
+      ? await client.query(`SELECT name, email FROM "${schema}".customers WHERE id=$1`, [customer_id])
+      : { rows: [] };
+    const receivableCustomerName = customerResult.rows[0]?.name || customer_name || 'CLIENTE SIN NOMBRE';
+    const fallbackCustomerEmail = typeof customer_email === 'string' ? customer_email.trim() : '';
+    const customerEmail = customerResult.rows[0]?.email?.trim() || fallbackCustomerEmail || null;
     const abono = parseFloat(paid_amount) || 0;
     const total = parseFloat(total_amount);
     const saldo = Math.max(0, total - abono);
@@ -474,7 +491,7 @@ export const createReceivableFromOrder = async (req, res) => {
     `, [
       order_number,
       customer_id || null,
-      customer_name || 'CLIENTE SIN NOMBRE',
+      receivableCustomerName,
       total,
       abono,
       saldo,
@@ -515,6 +532,24 @@ export const createReceivableFromOrder = async (req, res) => {
     ]);
 
     await client.query('COMMIT');
+
+    if (customerEmail) {
+      try {
+        await sendReceivableCreatedEmail({
+          to: customerEmail,
+          customerName: receivableCustomerName,
+          businessName: await getBusinessName(schema),
+          amount: receivable.amount,
+          dueDate: receivable.due_date,
+          description: receivable.description,
+          receivableId: receivable.id,
+        });
+      } catch (emailError) {
+        console.warn('Cuenta por cobrar creada desde orden, pero no se pudo enviar la notificación:', emailError);
+      }
+    } else {
+      console.warn(`Cuenta por cobrar #${receivable.id} creada sin email de cliente; notificación omitida`);
+    }
 
     res.status(201).json({
       success: true,
@@ -799,7 +834,7 @@ export const addPaymentToReceivable = async (req, res) => {
       [id]
     );
     const customerResult = rec.customer_id
-      ? await client.query(`SELECT name, email FROM "${schema}".customers WHERE id=$1`, [rec.customer_id])
+      ? await client.query(`SELECT name, email, document_number FROM "${schema}".customers WHERE id=$1`, [rec.customer_id])
       : { rows: [] };
     const paymentHistory = await client.query(`
       SELECT rp.id, rp.receivable_id, rp.amount, rp.payment_method, rp.reference_number,
@@ -840,8 +875,15 @@ export const addPaymentToReceivable = async (req, res) => {
           customerName: customerResult.rows[0].name || rec.customer_name,
           businessName,
           receivableId: id,
+          accountNumber: rec.order_number || id,
+          customerDocument: customerResult.rows[0].document_number,
+          totalAmount: updatedRecord.rows[0].amount,
+          paymentMethod: paymentMethodSummary,
+          referenceNumber: [...new Set(
+            paymentEntries.map(payment => payment.reference_number || reference_number).filter(Boolean)
+          )].join(', '),
           recentPayments: paymentHistory.rows,
-          paymentAmount,
+          amountPaid: paymentAmount,
           paidAt: paymentHistory.rows[0]?.paid_at || new Date(),
           pendingBalance: updatedRecord.rows[0].balance,
         });

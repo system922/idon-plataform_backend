@@ -87,7 +87,13 @@ test('escapes dynamic HTML and limits payment email history to five rows', async
     to: 'client@example.com',
     customerName: '"<script>client</script>',
     businessName: 'A & B',
+    receivableId: 23,
+    accountNumber: 'ORDER-23',
+    customerDocument: '1234567890',
+    totalAmount: 100,
     amountPaid: 10,
+    paymentMethod: 'card',
+    referenceNumber: 'REF-001',
     pendingBalance: 90,
     recentPayments: Array.from({ length: 6 }, (_, index) => ({
       amount: index + 1,
@@ -109,6 +115,16 @@ test('escapes dynamic HTML and limits payment email history to five rows', async
   assert.match(payloads[0].html, /&quot; onmouseover=&quot;evil/);
   assert.doesNotMatch(payloads[0].html, /<script>|<img src=x/);
   assert.match(payloads[1].html, /&lt;script&gt;method-5&lt;\/script&gt;/);
+  assert.match(payloads[1].html, /background:#ff8c42/);
+  assert.match(payloads[1].html, /Comprobante de pago recibido/);
+  assert.match(payloads[1].html, /ORDER-23/);
+  assert.match(payloads[1].html, /1234567890/);
+  assert.match(payloads[1].html, /Total de la cuenta/);
+  assert.match(payloads[1].html, /Método de pago/);
+  assert.match(payloads[1].html, /REF-001/);
+  assert.match(payloads[1].html, /Pago recibido<\/td>[\s\S]*?\$10\.00/);
+  assert.match(payloads[1].html, /Saldo pendiente<\/td>[\s\S]*?\$90\.00/);
+  assert.doesNotMatch(payloads[1].html, /href=|Ver cuenta|https:\/\//);
   assert.doesNotMatch(payloads[1].html, /method-6/);
   assert.doesNotMatch(payloads[1].html, /<script>/);
   assert.doesNotMatch(payloads[2].html, /<script>/);

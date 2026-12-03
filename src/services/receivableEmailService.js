@@ -74,34 +74,101 @@ function buildReceivableCreatedHtml({ customerName, businessName, amount, dueDat
 function buildPaymentRegisteredHtml({
   customerName,
   businessName,
+  receivableId,
+  accountNumber,
+  customerDocument,
+  totalAmount,
   amountPaid,
   paidAt,
+  paymentMethod,
+  referenceNumber,
   pendingBalance,
   recentPayments,
-  frontendUrl,
 }) {
   const paymentRows = Array.isArray(recentPayments) ? recentPayments.slice(0, 5) : [];
+  const settled = Number.isFinite(Number(pendingBalance)) && Number(pendingBalance) <= 0;
   const paymentTable = paymentRows.length
-    ? `<h3>Últimos pagos</h3>
-      <table style="width:100%;border-collapse:collapse">
-        <thead><tr><th style="text-align:left">Fecha</th><th style="text-align:right">Monto</th><th style="text-align:left">Método</th></tr></thead>
-        <tbody>${paymentRows.map(payment => `
+    ? `<h3 style="margin:22px 0 10px;font-size:14px;color:#1e293b">Últimos pagos</h3>
+      <table style="width:100%;font-size:12px;border-collapse:collapse">
+        <thead><tr>
+          <th style="padding:7px 8px;text-align:left;background:#fff;border:1px solid #e2e8f0;color:#64748b">Fecha</th>
+          <th style="padding:7px 8px;text-align:right;background:#fff;border:1px solid #e2e8f0;color:#64748b">Monto</th>
+          <th style="padding:7px 8px;text-align:left;background:#fff;border:1px solid #e2e8f0;color:#64748b">Método</th>
+          <th style="padding:7px 8px;text-align:left;background:#fff;border:1px solid #e2e8f0;color:#64748b">Referencia</th>
+        </tr></thead>
+        <tbody>${paymentRows.map((payment, index) => `
           <tr>
-            <td>${formatDate(payment.paid_at)}</td>
-            <td style="text-align:right">${formatMoney(payment.amount)}</td>
-            <td>${escapeHtml(payment.payment_method || '—')}</td>
+            <td style="padding:7px 8px;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${formatDate(payment.paid_at)}</td>
+            <td style="padding:7px 8px;text-align:right;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${formatMoney(payment.amount)}</td>
+            <td style="padding:7px 8px;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${escapeHtml(payment.payment_method || '—')}</td>
+            <td style="padding:7px 8px;background:${index % 2 ? '#f8fafc' : '#fff'};border:1px solid #e2e8f0">${escapeHtml(payment.reference_number || '—')}</td>
           </tr>`).join('')}
         </tbody>
       </table>`
     : '';
-  const content = `
-    <h2>Hola ${escapeHtml(customerName || 'cliente')}</h2>
-    <p>Registramos tu pago de <strong>${formatMoney(amountPaid)}</strong>.</p>
-    <p><strong>Fecha:</strong> ${formatDate(paidAt)}</p>
-    <p><strong>Saldo pendiente:</strong> ${formatMoney(pendingBalance)}</p>
-    ${paymentTable}
-    ${accountButton(frontendUrl)}`;
-  return emailLayout(businessName, content);
+  const referenceRow = referenceNumber
+    ? `<tr>
+        <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">Referencia</td>
+        <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0">${escapeHtml(referenceNumber)}</td>
+      </tr>`
+    : '';
+
+  return `
+    <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#1e293b">
+      <div style="background:#ff8c42;padding:24px 28px;border-radius:10px 10px 0 0">
+        <h2 style="color:#fff;margin:0;font-size:20px">${escapeHtml(businessName)}</h2>
+        <p style="color:#e0d9ff;margin:4px 0 0;font-size:13px">Comprobante de pago recibido</p>
+      </div>
+      <div style="background:#f8fafc;padding:24px 28px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 10px 10px">
+        <p style="margin:0 0 8px">Estimado/a <strong>${escapeHtml(customerName || 'cliente')}</strong>,</p>
+        <p style="margin:0 0 20px;color:#475569;font-size:14px">
+          Confirmamos el pago registrado para tu cuenta por cobrar.
+        </p>
+        <table style="width:100%;font-size:13px;border-collapse:collapse">
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Comprobante</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;font-weight:700;color:#6842fe">REC-${escapeHtml(receivableId || '—')}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">N° Cuenta / Orden</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0">${escapeHtml(accountNumber || receivableId || '—')}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">RUC / CI</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0">${escapeHtml(customerDocument || '—')}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">Total de la cuenta</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:700">${formatMoney(totalAmount)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Pago recibido</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;font-weight:800;color:#059669">${formatMoney(amountPaid)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">Fecha de pago</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0">${formatDate(paidAt)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Método de pago</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0">${escapeHtml(paymentMethod || '—')}</td>
+          </tr>
+          ${referenceRow}
+          <tr>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b">Saldo pendiente</td>
+            <td style="padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:700;color:${settled ? '#15803d' : '#1e293b'}">${formatMoney(pendingBalance)}</td>
+          </tr>
+          <tr>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;color:#64748b">Estado de la cuenta</td>
+            <td style="padding:7px 10px;background:#fff;border:1px solid #e2e8f0;font-weight:700;color:${settled ? '#15803d' : '#b45309'}">${settled ? '✓ Saldada' : 'Pendiente'}</td>
+          </tr>
+        </table>
+        ${paymentTable}
+        <p style="margin:20px 0 0;font-size:12px;color:#94a3b8">
+          Este comprobante confirma el pago registrado en ${escapeHtml(businessName)}.
+        </p>
+      </div>
+    </div>`;
 }
 
 function buildDebtSettledHtml({ customerName, businessName, totalPaid, frontendUrl }) {
@@ -200,7 +267,7 @@ export function createReceivableEmailService({
       return send({
         to: data.to,
         subject: `Pago recibido${number} - ${subjectBusinessName}`,
-        html: buildPaymentRegisteredHtml({ ...data, businessName, frontendUrl: getFrontendUrl() }),
+        html: buildPaymentRegisteredHtml({ ...data, businessName }),
       });
     },
     sendReceivableSettledEmail(data) {
