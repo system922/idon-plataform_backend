@@ -18,11 +18,9 @@ const SRI_PAYMENT_METHODS = {
 export async function issuePlatformPaymentInvoice(billingHistoryId) {
   const { rows } = await query(`
     SELECT bh.*,
-           s.billing_period,
-           b.name AS business_name
+           s.billing_period
       FROM public.billing_history bh
       JOIN public.subscriptions s ON s.id = bh.subscription_id
-      JOIN public.businesses b ON b.id = s.business_id
      WHERE bh.id = $1 AND bh.status = 'paid'
   `, [billingHistoryId]);
 
@@ -95,7 +93,7 @@ export async function issuePlatformPaymentInvoice(billingHistoryId) {
   const subtotal = Number((total / (1 + ivaRate / 100)).toFixed(2));
   const ivaAmount = Number((total - subtotal).toFixed(2));
   const monthsPaid = Number(payment.months_paid) || 1;
-  const description = `Suscripción IDON - ${payment.business_name} (${monthsPaid} ${monthsPaid === 1 ? 'mes' : 'meses'})`;
+  const description = 'Suscripción IDON';
   const invoice = await emitPlatformInvoice({
     billing_history_id: billingHistoryId,
     customer: {
@@ -105,10 +103,10 @@ export async function issuePlatformPaymentInvoice(billingHistoryId) {
       email: customerEmail,
     },
     items: [{
-      code: 'IDON-SUBSCRIPTION',
+      code: '00123',
       description,
-      qty: 1,
-      unit_price: subtotal,
+      qty: monthsPaid,
+      unit_price: subtotal / monthsPaid,
       subtotal,
       iva_rate_pct: ivaRate,
       iva_amount: ivaAmount,
