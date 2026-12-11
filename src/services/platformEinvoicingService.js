@@ -341,6 +341,39 @@ async function authorizePlatformInvoice(invoice, signedXml, accessKey, environme
       logger.error({ err: error, invoiceId: updatedInvoice.id }, 'Could not send platform invoice email');
     }
   }
+
+  return updatedInvoice;
+}
+
+export async function retryPlatformInvoiceAuthorization(billingHistoryId) {
+  const { rows } = await query(`
+    SELECT *
+      FROM public.platform_einvoices
+     WHERE billing_history_id = $1
+     ORDER BY updated_at DESC
+     LIMIT 1
+  `, [billingHistoryId]);
+
+  const invoice = rows[0];
+  if (!invoice) throw new Error('La factura pendiente no existe');
+  if (invoice.status === 'autorizada') return invoice;
+  if (invoice.status === 'rechazada') {
+    throw new Error(`La factura fue rechazada por el SRI: ${invoice.sri_message || 'rechazada'}`);
+  }
+  if (!invoice.signed_xml || !invoice.access_key) {
+    throw new Error('La factura pendiente no tiene XML firmado disponible');
+  }
+
+  const config = await getPlatformEinvoicingConfig();
+  const environment = parseInt(config?.ambiente, 10) === 2 ? 'prod' : 'test';
+  const updatedInvoice = await authorizePlatformInvoice(
+    invoice,
+    invoice.signed_xml,
+    invoice.access_key,
+    environment
+  );
+  if (!updatedInvoice) throw new Error('No se pudo actualizar el estado de la factura');
+  return updatedInvoice;
 }
 
 // ── PDF IDÉNTICO AL DE LOS NEGOCIOS ──

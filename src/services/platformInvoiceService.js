@@ -32,14 +32,17 @@ export async function issuePlatformPaymentInvoice(billingHistoryId) {
     [billingHistoryId]
   );
   if (existingRows[0]) {
-    if (existingRows[0].status !== 'autorizada') {
-      throw new Error(
-        `La factura ${existingRows[0].invoice_number || ''} aún no está autorizada por el SRI: ${existingRows[0].sri_message || existingRows[0].status}`
-      );
+    if (existingRows[0].status === 'pendiente') {
+      await query(`
+        UPDATE public.billing_history
+           SET invoice_number = $1, invoice_status = 'pendiente', invoice_error = NULL
+         WHERE id = $2
+      `, [existingRows[0].invoice_number, billingHistoryId]);
+      return existingRows[0];
     }
     if (existingRows[0].status !== 'autorizada') {
       throw new Error(
-        `La factura ${existingRows[0].invoice_number || ''} aún no está autorizada por el SRI: ${existingRows[0].sri_message || existingRows[0].status}`
+        `La factura ${existingRows[0].invoice_number || ''} no pudo ser autorizada por el SRI: ${existingRows[0].sri_message || existingRows[0].status}`
       );
     }
     await query(`
@@ -116,6 +119,15 @@ export async function issuePlatformPaymentInvoice(billingHistoryId) {
     total,
     forma_pago: SRI_PAYMENT_METHODS[payment.payment_method] || '20',
   });
+  if (invoice.status === 'pendiente') {
+    await query(`
+      UPDATE public.billing_history
+         SET invoice_number = $1, invoice_status = 'pendiente', invoice_error = NULL
+       WHERE id = $2
+    `, [invoice.invoice_number, billingHistoryId]);
+    return invoice;
+  }
+
   if (invoice.status !== 'autorizada') {
     throw new Error(
       `El SRI no autorizó la factura ${invoice.invoice_number || ''}: ${invoice.sri_message || invoice.status || 'estado desconocido'}`

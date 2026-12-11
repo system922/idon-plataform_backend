@@ -77,7 +77,10 @@ router.get('/einvoicing/invoices', async (req, res, next) => {
              ei.total AS invoice_total,
              ei.emission_date,
              ei.status AS sri_status,
-             ei.sri_message,
+             CASE
+               WHEN ei.status = 'pendiente' THEN NULL
+               ELSE ei.sri_message
+             END AS sri_message,
              ei.auth_date,
              (ei.signed_xml IS NOT NULL AND ei.signed_xml <> '') AS has_signed_xml
         FROM public.billing_history bh
@@ -98,7 +101,10 @@ router.get('/einvoicing/invoices', async (req, res, next) => {
 router.post('/einvoicing/payments/:billingHistoryId/emit', async (req, res, next) => {
   const { billingHistoryId } = req.params;
   try {
-    const invoice = await issuePlatformPaymentInvoice(billingHistoryId);
+    let invoice = await issuePlatformPaymentInvoice(billingHistoryId);
+    if (req.query.retry === 'true' && invoice.status === 'pendiente') {
+      invoice = await platformEinvoicingService.retryPlatformInvoiceAuthorization(billingHistoryId);
+    }
     res.json({
       ok: true,
       data: {
