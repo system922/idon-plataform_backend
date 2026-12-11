@@ -302,7 +302,17 @@ async function authorizePlatformInvoice(invoice, signedXml, accessKey, environme
   let sriMessage = null;
   let sriJson = null;
   try {
-    const received = await validateXml({ xml: new TextEncoder().encode(signedXml), env: environment });
+    let received;
+    try {
+      received = await validateXml({ xml: new TextEncoder().encode(signedXml), env: environment });
+    } catch (error) {
+      const alreadyRegistered =
+        error?.identificador === '43'
+        || error?.mensajeSRI?.includes('CLAVE ACCESO REGISTRADA')
+        || error?.message?.includes('CLAVE ACCESO REGISTRADA');
+      if (!alreadyRegistered) throw error;
+      received = { estado: 'RECIBIDA' };
+    }
     if (received?.estado === 'RECIBIDA') {
       const authorization = await authorizeXml({ claveAcceso: accessKey, env: environment });
       sriJson = authorization;
