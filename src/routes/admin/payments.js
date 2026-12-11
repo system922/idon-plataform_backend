@@ -489,6 +489,9 @@ async function sendPaymentConfirmedEmail(subscriptionId, ownerName, ownerEmail, 
 
 // POST /api/admin/payments/record
 router.post('/payments/record', async (req, res, next) => {
+  let client;
+  let transactionStarted = false;
+
   try {
     const {
       subscriptionId, notes, payment_method, reference, months = 1,
@@ -507,7 +510,11 @@ router.post('/payments/record', async (req, res, next) => {
     }
 
     // Obtener suscripción con negocio y propietario
-    const { rows: subRows } = await query(`
+    client = await getClient();
+    await client.query('BEGIN');
+    transactionStarted = true;
+
+    const { rows: subRows } = await client.query(`
       SELECT 
         s.*,
         b.name AS business_name,
@@ -524,6 +531,7 @@ router.post('/payments/record', async (req, res, next) => {
       JOIN public.users u ON u.id = bu.user_id
       JOIN public.business_owners bo ON bo.user_id = u.id
       WHERE s.id = $1
+      FOR UPDATE OF s
     `, [subscriptionId]);
 
     if (subRows.length === 0) {
@@ -604,7 +612,7 @@ router.post('/payments/record', async (req, res, next) => {
     const periodStart = baseDate.toISOString();
     const periodEnd = newNextBilling.toISOString();
 
-    const { rows: billingRows } = await query(
+    const { rows: billingRows } = await client.query(
       `INSERT INTO public.billing_history
          (subscription_id, billing_date, due_date, amount, status, invoice_number, 
           notes, payment_method, reference, period_start, period_end, months_paid,
@@ -632,7 +640,7 @@ router.post('/payments/record', async (req, res, next) => {
 
     // --- Actualizar suscripción ---
     // Actualizar next_billing_at y paid_until
-    await query(
+    await client.query(
       `UPDATE public.subscriptions 
        SET next_billing_at = $1,
            paid_until = $1,
@@ -644,19 +652,22 @@ router.post('/payments/record', async (req, res, next) => {
     // Si estaba pendiente, activar
     let statusChanged = false;
     if (sub.status === 'pending_activation') {
-      await query(
+      await client.query(
         `UPDATE public.subscriptions 
          SET status = 'active', 
              activated_at = NOW()
          WHERE id = $1`,
         [sub.id]
       );
-      await query(
+      await client.query(
         'UPDATE public.businesses SET is_active = TRUE, updated_at = NOW() WHERE id = (SELECT business_id FROM public.subscriptions WHERE id = $1)',
         [sub.id]
       );
       statusChanged = true;
     }
+
+    await client.query('COMMIT');
+    transactionStarted = false;
 
     // Enviar email de confirmación (opcional)
     try {
@@ -715,6 +726,15 @@ router.post('/payments/record', async (req, res, next) => {
       ok: false,
       message: 'Error al registrar el pago: ' + error.message,
     });
+  } finally {
+    if (transactionStarted && client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        logger.error({ err: rollbackError }, 'No se pudo revertir el registro del pago');
+      }
+    }
+    if (client) client.release();
   }
 });
 
