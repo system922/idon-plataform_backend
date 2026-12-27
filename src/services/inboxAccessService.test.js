@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  getInboxCapabilities,
+  getInboxRoleCapabilities,
   getNotificationCapabilities,
   getNotificationRoleCapabilities,
 } from './inboxAccessService.js';
@@ -141,7 +143,7 @@ test('tenant administrator role name grants notification configuration when no m
   });
 });
 
-test('cashier without notification read permission cannot view inbox', async () => {
+test('cashier without notification read permission cannot view notification settings', async () => {
   const cashierQuery = async text => {
     if (text.includes('FROM public.business_modules bm')) {
       return { rows: enabledFeatures };
@@ -162,7 +164,6 @@ test('cashier without notification read permission cannot view inbox', async () 
   });
 
   assert.equal(access.canView, false);
-  assert.equal(access.enabledInbox, false);
   assert.equal(access.canConfigure, false);
   assert.deepEqual(access.permissions, {
     push: false,
@@ -171,7 +172,7 @@ test('cashier without notification read permission cannot view inbox', async () 
   });
 });
 
-test('owner cannot view inbox when notifications.push is not active', async () => {
+test('notification email remains accessible without notifications.push', async () => {
   const ownerQuery = async text => {
     if (text.includes('FROM public.business_modules bm')) {
       return {
@@ -182,6 +183,12 @@ test('owner cannot view inbox when notifications.push is not active', async () =
           isPremium: true,
         }],
       };
+    }
+    if (text.includes('FROM public.business_users bu')) {
+      return { rows: [{ isOwner: true, roleCode: 'owner' }] };
+    }
+    if (text.includes('FROM "tenant_access_test".users')) {
+      return { rows: [{ roleName: 'Owner', permissions: [] }] };
     }
     throw new Error(`Unexpected SQL in test: ${text}`);
   };
@@ -194,11 +201,126 @@ test('owner cannot view inbox when notifications.push is not active', async () =
 
   assert.equal(access.moduleEnabled, true);
   assert.equal(access.email, true);
-  assert.equal(access.canView, false);
-  assert.equal(access.canConfigure, false);
+  assert.equal(access.canView, true);
+  assert.equal(access.canConfigure, true);
+  assert.equal(access.permissions.email, true);
 });
 
-test('business without the notifications module has no inbox access', async () => {
+test('Inbox and Notifications capabilities are independent in all module combinations', async () => {
+  for (const combination of [
+    { inbox: false, notifications: false },
+    { inbox: true, notifications: false },
+    { inbox: false, notifications: true },
+    { inbox: true, notifications: true },
+  ]) {
+    const capabilityQuery = async text => {
+      if (text.includes("m.code = 'inbox'")) {
+        return {
+          rows: combination.inbox
+            ? [{ moduleId: 'inbox-module-id', featureId: 'inbox-view-id' }]
+            : [],
+        };
+      }
+      if (text.includes("m.code = 'notifications'")) {
+        return {
+          rows: combination.notifications
+            ? [{
+              moduleId: 'notifications-module-id',
+              id: 'push-id',
+              code: 'notifications.push',
+              isPremium: false,
+            }]
+            : [],
+        };
+      }
+      throw new Error(`Unexpected SQL in test: ${text}`);
+    };
+    const [inbox, notifications] = await Promise.all([
+      getInboxCapabilities(businessId, capabilityQuery),
+      getNotificationCapabilities(businessId, capabilityQuery),
+    ]);
+    assert.equal(inbox.featureEnabled, combination.inbox);
+    assert.equal(notifications.push, combination.notifications);
+  }
+});
+
+test('owner Inbox access requires its own module and feature but not notifications.push', async () => {
+  const ownerQuery = async text => {
+    if (text.includes("m.code = 'inbox'")) {
+      return { rows: [{ moduleId: 'inbox-module-id', featureId: 'inbox-view-id' }] };
+    }
+    if (text.includes('FROM public.business_users bu')) {
+      return { rows: [{ isOwner: true, roleCode: 'owner', permissions: [] }] };
+    }
+    if (text.includes('FROM "tenant_access_test".users')) {
+      return { rows: [{ roleName: 'Owner', permissions: [] }] };
+    }
+    throw new Error(`Unexpected SQL in test: ${text}`);
+  };
+  const access = await getInboxRoleCapabilities({
+    businessId,
+    schemaName: 'tenant_access_test',
+    userId,
+    dbQuery: ownerQuery,
+  });
+
+  assert.equal(access.canView, true);
+  assert.equal(access.canConfigure, true);
+  assert.equal(access.enabledInbox, true);
+});
+
+test('owner cannot access Inbox without an active Inbox module and feature', async () => {
+  for (const capabilityRows of [
+    [],
+    [{ moduleId: 'inbox-module-id', featureId: null }],
+  ]) {
+    const ownerQuery = async text => {
+      if (text.includes("m.code = 'inbox'")) return { rows: capabilityRows };
+      throw new Error(`Unexpected SQL in test: ${text}`);
+    };
+    const access = await getInboxRoleCapabilities({
+      businessId,
+      schemaName: 'tenant_access_test',
+      userId,
+      dbQuery: ownerQuery,
+    });
+
+    assert.equal(access.canView, false);
+    assert.equal(access.canConfigure, false);
+    assert.equal(access.enabledInbox, false);
+  }
+});
+
+test('Inbox read permission grants view without configuration; cashier without it is denied', async () => {
+  for (const [permissions, expected] of [
+    [[{
+      modulo: 'inbox',
+      features: [{ id: 'inbox-view-id', actions: ['read'] }],
+    }], true],
+    [[], false],
+  ]) {
+    const roleQuery = async text => {
+      if (text.includes("m.code = 'inbox'")) {
+        return { rows: [{ moduleId: 'inbox-module-id', featureId: 'inbox-view-id' }] };
+      }
+      if (text.includes('FROM public.business_users bu')) return { rows: [] };
+      if (text.includes('FROM "tenant_access_test".users')) {
+        return { rows: [{ roleName: 'Cajero', permissions }] };
+      }
+      throw new Error(`Unexpected SQL in test: ${text}`);
+    };
+    const access = await getInboxRoleCapabilities({
+      businessId,
+      schemaName: 'tenant_access_test',
+      userId,
+      dbQuery: roleQuery,
+    });
+    assert.equal(access.canView, expected);
+    assert.equal(access.canConfigure, false);
+  }
+});
+
+test('business without the notifications module has no notification capability', async () => {
   const noModuleQuery = async text => {
     if (text.includes('FROM public.business_modules bm')) return { rows: [] };
     throw new Error(`Unexpected SQL in test: ${text}`);
@@ -214,7 +336,7 @@ test('business without the notifications module has no inbox access', async () =
   assert.equal(access.canView, false);
 });
 
-test('read permission enables inbox without granting configuration', async () => {
+test('read permission enables notification channel viewing without granting configuration', async () => {
   const readOnlyQuery = async text => {
     if (text.includes('FROM public.business_modules bm')) {
       return { rows: enabledFeatures };
@@ -256,7 +378,7 @@ test('read permission enables inbox without granting configuration', async () =>
   });
 });
 
-test('update permission without read does not grant inbox access', async () => {
+test('update permission without read does not grant notification channel viewing', async () => {
   const updateOnlyQuery = async text => {
     if (text.includes('FROM public.business_modules bm')) {
       return { rows: enabledFeatures };
@@ -289,7 +411,7 @@ test('update permission without read does not grant inbox access', async () => {
   assert.equal(access.canEdit.push, true);
 });
 
-test('notification permission under another module does not grant inbox access', async () => {
+test('notification permission under another module does not grant notification channel access', async () => {
   const unrelatedModuleQuery = async text => {
     if (text.includes('FROM public.business_modules bm')) {
       return { rows: enabledFeatures };

@@ -3,6 +3,8 @@ import webpush from 'web-push';
 import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { requireNotificationFeature } from '../middleware/requireNotificationFeature.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
 
 const router = express.Router();
 
@@ -20,13 +22,24 @@ if (vapidEnabled) {
 
 // -------------------------------------------------------------
 // Obtener la clave pública VAPID (para que el frontend la use)
-router.get('/push/vapid-public-key', authMiddleware, (req, res) => {
+router.get(
+  '/push/vapid-public-key',
+  authMiddleware,
+  requireNotificationFeature('notifications.push'),
+  requireFeatureAction('notifications.push', 'read', { administratorBypass: true }),
+  (req, res) => {
   res.json({ publicKey: vapidPublicKey });
-});
+  }
+);
 
 // -------------------------------------------------------------
 // Suscripción (guardar token)
-router.post('/push/subscribe', authMiddleware, async (req, res) => {
+router.post(
+  '/push/subscribe',
+  authMiddleware,
+  requireNotificationFeature('notifications.push'),
+  requireFeatureAction('notifications.push', 'update', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { subscription, userAgent } = req.body;
@@ -44,11 +57,17 @@ router.post('/push/subscribe', authMiddleware, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+  }
+);
 
 // -------------------------------------------------------------
 // Desuscribir (eliminar token)
-router.delete('/push/unsubscribe', authMiddleware, async (req, res) => {
+router.delete(
+  '/push/unsubscribe',
+  authMiddleware,
+  requireNotificationFeature('notifications.push'),
+  requireFeatureAction('notifications.push', 'update', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { endpoint } = req.body;
@@ -57,11 +76,17 @@ router.delete('/push/unsubscribe', authMiddleware, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+  }
+);
 
 // -------------------------------------------------------------
 // Enviar notificación a todos los suscriptores del tenant
-router.post('/push/send', authMiddleware, async (req, res) => {
+router.post(
+  '/push/send',
+  authMiddleware,
+  requireNotificationFeature('notifications.push'),
+  requireFeatureAction('notifications.push', 'create', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { title, body, icon, url } = req.body;
@@ -101,11 +126,17 @@ router.post('/push/send', authMiddleware, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+  }
+);
 
 // -------------------------------------------------------------
 // Historial de notificaciones enviadas
-router.get('/push/history', authMiddleware, async (req, res) => {
+router.get(
+  '/push/history',
+  authMiddleware,
+  requireNotificationFeature('notifications.push'),
+  requireFeatureAction('notifications.push', 'read', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { limit = 50 } = req.query;
@@ -119,6 +150,7 @@ router.get('/push/history', authMiddleware, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+  }
+);
 
 export default router;

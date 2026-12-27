@@ -74,6 +74,18 @@ export const createBusinessFromRequest = async (requestId, adminId) => {
          SET is_active = TRUE, activated_at = NOW(), deactivated_at = NULL, updated_at = NOW()`,
       [businessId, requestId]
     );
+    await client.query(
+      `INSERT INTO public.business_features
+         (id, business_id, feature_id, is_active, activated_at, created_at, updated_at)
+       SELECT gen_random_uuid(), $1, f.id, TRUE, NOW(), NOW(), NOW()
+       FROM public.business_registration_request_modules brm
+       JOIN public.modules m ON m.id = brm.module_id AND m.code = 'inbox'
+       JOIN public.features f ON f.module_id = m.id AND f.code = 'inbox.view'
+       WHERE brm.request_id = $2
+       ON CONFLICT (business_id, feature_id) DO UPDATE
+         SET is_active = TRUE, activated_at = NOW(), deactivated_at = NULL, updated_at = NOW()`,
+      [businessId, requestId]
+    );
 
     // 4. Buscar el user_id del solicitante
     const userId = req.user_id;
@@ -174,12 +186,24 @@ export const provisionTenantTables = async (businessId) => {
 
     // 4. Ejecutar la función SQL (idempotente)
     const { rows: provRows } = await client.query(
-      `SELECT public.provision_business_tenant($1, $2, $3) as result`,
+      `SELECT success, message
+       FROM public.provision_business_tenant($1, $2, $3)`,
       [requestId, business.schema_name, moduleCodes]
     );
-    const provResult = provRows[0]?.result;
-    if (!provResult || !provResult.success) {
-      throw new Error(provResult?.error || 'Unknown error creating tables');
+    const provResult = provRows[0];
+    if (!provResult || provResult.success !== true) {
+      throw new Error(provResult?.message || 'Unknown error creating tables');
+    }
+
+    const { rows: tableCountRows } = await client.query(
+      `SELECT COUNT(*)::INTEGER AS "tablesCreated"
+       FROM information_schema.tables
+       WHERE table_schema = $1 AND table_type = 'BASE TABLE'`,
+      [business.schema_name]
+    );
+    const tablesCreated = tableCountRows[0]?.tablesCreated;
+    if (!Number.isInteger(tablesCreated)) {
+      throw new Error(`Could not count tables for tenant schema ${business.schema_name}`);
     }
 
     await client.query(
@@ -192,7 +216,7 @@ export const provisionTenantTables = async (businessId) => {
     return {
       success: true,
       schema: business.schema_name,
-      tablesCreated: provResult.tables_created,
+      tablesCreated,
       modules: moduleCodes,
     };
   } catch (err) {

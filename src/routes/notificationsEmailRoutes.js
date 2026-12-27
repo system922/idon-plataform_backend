@@ -5,6 +5,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { sendCampaign, sendGenericEmail } from '../services/crmEmailService.js';
 import { consumeEmailQuota } from '../utils/rateLimit.js';
 import { requireNotificationFeature } from '../middleware/requireNotificationFeature.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
 
 const router = express.Router();
 router.use(requireNotificationFeature('notifications.email'));
@@ -45,7 +46,11 @@ async function ensureTables(schema) {
 }
 
 // GET /api/notifications/email/templates
-router.get('/email/templates', authMiddleware, async (req, res) => {
+router.get(
+  '/email/templates',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'read', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     await ensureTables(schema);
@@ -58,7 +63,11 @@ router.get('/email/templates', authMiddleware, async (req, res) => {
 });
 
 // POST /api/notifications/email/templates
-router.post('/email/templates', authMiddleware, async (req, res) => {
+router.post(
+  '/email/templates',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'create', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     await ensureTables(schema);
@@ -78,7 +87,11 @@ router.post('/email/templates', authMiddleware, async (req, res) => {
 });
 
 // PUT /api/notifications/email/templates/:id
-router.put('/email/templates/:id', authMiddleware, async (req, res) => {
+router.put(
+  '/email/templates/:id',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'update', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { id } = req.params;
@@ -97,7 +110,11 @@ router.put('/email/templates/:id', authMiddleware, async (req, res) => {
 });
 
 // DELETE /api/notifications/email/templates/:id
-router.delete('/email/templates/:id', authMiddleware, async (req, res) => {
+router.delete(
+  '/email/templates/:id',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'delete', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { id } = req.params;
@@ -111,7 +128,11 @@ router.delete('/email/templates/:id', authMiddleware, async (req, res) => {
 });
 
 // PATCH /api/notifications/email/templates/:id/toggle
-router.patch('/email/templates/:id/toggle', authMiddleware, async (req, res) => {
+router.patch(
+  '/email/templates/:id/toggle',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'update', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { id } = req.params;
@@ -128,7 +149,11 @@ router.patch('/email/templates/:id/toggle', authMiddleware, async (req, res) => 
 });
 
 // POST /api/notifications/email/templates/:id/duplicate
-router.post('/email/templates/:id/duplicate', authMiddleware, async (req, res) => {
+router.post(
+  '/email/templates/:id/duplicate',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'create', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { id } = req.params;
@@ -147,7 +172,11 @@ router.post('/email/templates/:id/duplicate', authMiddleware, async (req, res) =
 });
 
 // GET /api/notifications/email/logs
-router.get('/email/logs', authMiddleware, async (req, res) => {
+router.get(
+  '/email/logs',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'read', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     await ensureTables(schema);
@@ -163,7 +192,11 @@ router.get('/email/logs', authMiddleware, async (req, res) => {
 });
 
 // POST /api/notifications/email/send
-router.post('/email/send', authMiddleware, async (req, res) => {
+router.post(
+  '/email/send',
+  authMiddleware,
+  requireFeatureAction('notifications.email', 'create', { administratorBypass: true }),
+  async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const tenantId = req.businessId;

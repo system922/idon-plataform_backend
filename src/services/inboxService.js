@@ -5,9 +5,10 @@ import { emitToBusinessUser } from '../socket.js';
 import { quoteTenantSchema } from '../utils/tenantSchema.js';
 import { enrichSecurityEventDetails } from '../utils/securityEventDetails.js';
 import {
+  getInboxCapabilities,
+  getInboxRoleCapabilities,
   getNotificationCapabilities,
   getNotificationRoleCapabilities,
-  hasInboxPushEnabled,
 } from './inboxAccessService.js';
 import { hasFeatureAction } from '../utils/permissions.js';
 
@@ -33,6 +34,7 @@ const INTERNAL_ACTION_PREFIXES = [
   '/alertas-notificaciones',
   '/core',
   '/pos',
+  '/inventory',
   '/account/billing',
   '/inventario',
 ];
@@ -610,16 +612,18 @@ export async function updateInboxPreference({
   if (!fields.some(value => typeof value === 'boolean')) {
     throw createServiceError('Se requiere al menos una preferencia booleana');
   }
-  const capabilities = await getNotificationCapabilities(businessId, dbQuery);
-  const pushPreferenceRequested =
-    typeof inAppEnabled === 'boolean' || typeof pushEnabled === 'boolean';
-  if (!capabilities.push && !capabilities.email) {
-    throw createServiceError('No hay canales de notificación habilitados para este negocio', 403);
+  const [inboxCapabilities, notificationCapabilities] = await Promise.all([
+    getInboxCapabilities(businessId, dbQuery),
+    getNotificationCapabilities(businessId, dbQuery),
+  ]);
+  if (typeof inAppEnabled === 'boolean' &&
+      !(inboxCapabilities.moduleEnabled && inboxCapabilities.featureEnabled)) {
+    throw createServiceError('Inbox no habilitado para este negocio', 403);
   }
-  if (pushPreferenceRequested && !capabilities.push) {
+  if (typeof pushEnabled === 'boolean' && !notificationCapabilities.push) {
     throw createServiceError('Notificaciones push no habilitadas para este negocio', 403);
   }
-  if (typeof emailEnabled === 'boolean' && !capabilities.email) {
+  if (typeof emailEnabled === 'boolean' && !notificationCapabilities.email) {
     throw createServiceError('Notificaciones por correo no habilitadas para este negocio', 403);
   }
   const { rows } = await dbQuery(
@@ -743,13 +747,15 @@ async function insertInboxNotification(client, {
     throw createServiceError('Business and tenant schema do not match', 403);
   }
 
-  const capabilities = await getNotificationCapabilities(
-    businessId,
-    client.query.bind(client)
-  );
-  if (!capabilities.push && !capabilities.email) {
+  const [inboxCapabilities, notificationCapabilities] = await Promise.all([
+    getInboxCapabilities(businessId, client.query.bind(client)),
+    getNotificationCapabilities(businessId, client.query.bind(client)),
+  ]);
+  const inboxEnabled = inboxCapabilities.moduleEnabled &&
+    inboxCapabilities.featureEnabled;
+  if (!inboxEnabled && !notificationCapabilities.push && !notificationCapabilities.email) {
     throw createServiceError(
-      'No hay un canal de notificaciones habilitado para este negocio',
+      'Inbox y los canales de notificación no están habilitados para este negocio',
       403
     );
   }
@@ -787,7 +793,16 @@ async function insertInboxNotification(client, {
       )) {
     throw createServiceError('requiredPermissionGroups inválidos');
   }
-  const pushRecipientIds = capabilities.push
+  const inboxRecipientIds = inboxEnabled
+    ? await resolveRecipients(
+      client,
+      schema,
+      audience,
+      'inbox.view',
+      { businessId, requiredPermissionGroups }
+    )
+    : [];
+  const pushRecipientIds = notificationCapabilities.push
     ? await resolveRecipients(
       client,
       schema,
@@ -796,7 +811,7 @@ async function insertInboxNotification(client, {
       { businessId, requiredPermissionGroups }
     )
     : [];
-  const emailRecipientIds = capabilities.email
+  const emailRecipientIds = notificationCapabilities.email
     ? await resolveRecipients(
       client,
       schema,
@@ -805,11 +820,12 @@ async function insertInboxNotification(client, {
       { businessId, requiredPermissionGroups }
     )
     : [];
-  if (!pushRecipientIds.length && !emailRecipientIds.length) {
+  if (!inboxRecipientIds.length && !pushRecipientIds.length && !emailRecipientIds.length) {
     return {
       id: null,
       created: false,
       recipients: [],
+      inboxRecipients: [],
       emailRecipients: [],
       reason: 'NO_ELIGIBLE_RECIPIENTS',
     };
@@ -884,27 +900,30 @@ async function insertInboxNotification(client, {
   }
 
   const notificationId = inserted[0].id;
-  if (pushRecipientIds.length) await client.query(
+  const inboxOutboxRecipients = [...new Set([...inboxRecipientIds, ...pushRecipientIds])];
+  if (inboxOutboxRecipients.length) await client.query(
     `INSERT INTO ${schema}.notification_recipients
        (notification_id, user_id)
      SELECT $1, u.id
      FROM ${schema}.users u
      WHERE u.id = ANY($2::UUID[]) AND u.is_active = TRUE
      ON CONFLICT (notification_id, user_id) DO NOTHING`,
-    [notificationId, pushRecipientIds]
+    [notificationId, inboxOutboxRecipients]
   );
-  if (pushRecipientIds.length) await client.query(
+  if (inboxOutboxRecipients.length) await client.query(
     `INSERT INTO ${schema}.notification_outbox (notification_id, user_id, business_id)
-     SELECT $1, r.user_id, $2
-     FROM ${schema}.notification_recipients r
-     JOIN ${schema}.notifications n ON n.id = r.notification_id
+     SELECT $1, u.id, $2
+     FROM ${schema}.users u
+     JOIN ${schema}.notifications n ON n.id = $1
      LEFT JOIN ${schema}.notification_preferences p
-       ON p.user_id = r.user_id AND p.type = n.type
-     WHERE r.notification_id = $1
-       AND COALESCE(p.in_app_enabled, TRUE) = TRUE
-       AND COALESCE(p.push_enabled, TRUE) = TRUE
+       ON p.user_id = u.id AND p.type = n.type
+     WHERE u.id = ANY($3::UUID[]) AND u.is_active = TRUE
+       AND (
+         (u.id = ANY($4::UUID[]) AND COALESCE(p.in_app_enabled, TRUE) = TRUE)
+         OR (u.id = ANY($5::UUID[]) AND COALESCE(p.push_enabled, TRUE) = TRUE)
+       )
      ON CONFLICT (notification_id, user_id) DO NOTHING`,
-    [notificationId, businessId]
+    [notificationId, businessId, inboxOutboxRecipients, inboxRecipientIds, pushRecipientIds]
   );
   if (emailRecipientIds.length) {
     await client.query(
@@ -926,6 +945,7 @@ async function insertInboxNotification(client, {
     id: notificationId,
     created: true,
     recipients: pushRecipientIds,
+    inboxRecipients: inboxRecipientIds,
     emailRecipients: emailRecipientIds,
   };
 }
@@ -962,6 +982,19 @@ async function emitAnnouncementToAudience(announcement) {
             COALESCE(ARRAY_AGG(DISTINCT m.code::TEXT)
               FILTER (WHERE m.code IS NOT NULL), ARRAY[]::TEXT[]) AS "moduleCodes"
      FROM public.businesses b
+     JOIN public.business_modules inbox_module
+       ON inbox_module.business_id = b.id AND inbox_module.is_active = TRUE
+     JOIN public.modules inbox_catalog
+       ON inbox_catalog.id = inbox_module.module_id
+      AND inbox_catalog.code = 'inbox'
+      AND inbox_catalog.is_active = TRUE
+     JOIN public.business_features inbox_feature
+       ON inbox_feature.business_id = b.id AND inbox_feature.is_active = TRUE
+     JOIN public.features inbox_view
+       ON inbox_view.id = inbox_feature.feature_id
+      AND inbox_view.module_id = inbox_catalog.id
+      AND inbox_view.code = 'inbox.view'
+      AND inbox_view.is_active = TRUE
      LEFT JOIN public.subscriptions s ON s.business_id = b.id
      LEFT JOIN public.subscription_line_items sli ON sli.subscription_id = s.id
      LEFT JOIN public.modules m ON m.id = sli.module_id
@@ -973,7 +1006,6 @@ async function emitAnnouncementToAudience(announcement) {
   for (const business of businesses) {
     if (!TENANT_SCHEMA_PATTERN.test(business.schemaName) ||
         !announcementMatches(announcement.audience, business)) continue;
-    if (!(await hasInboxPushEnabled(business.id))) continue;
     const schema = assertTenantSchema(business.schemaName);
     const { rows: recipients } = await query(
       `SELECT u.id::TEXT AS id
@@ -984,12 +1016,12 @@ async function emitAnnouncementToAudience(announcement) {
        WHERE u.is_active = TRUE AND COALESCE(p.in_app_enabled, TRUE) = TRUE`,
     );
     for (const recipient of recipients) {
-      const access = await getNotificationRoleCapabilities({
+      const access = await getInboxRoleCapabilities({
         businessId: business.id,
         schemaName: business.schemaName,
         userId: recipient.id,
       });
-      if (access.permissions.push !== true) continue;
+      if (access.canView !== true) continue;
       const unreadCount = await getUnreadCountForUser(
         business.schemaName,
         business.id,

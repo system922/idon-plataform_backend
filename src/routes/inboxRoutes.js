@@ -2,6 +2,7 @@ import { Router } from 'express';
 import requireInboxViewAccess from '../middleware/requireInboxViewAccess.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import {
+  getInboxRoleCapabilities,
   getNotificationRoleCapabilities,
 } from '../services/inboxAccessService.js';
 import {
@@ -18,26 +19,34 @@ const router = Router();
 router.get('/access', async (req, res) => {
   try {
     const schemaName = await getSchemaName(req);
-    const access = await getNotificationRoleCapabilities({
-      businessId: req.businessId,
-      schemaName,
-      userId: req.user.userId,
-    });
-    const canView = access.canView === true;
+    const [inboxAccess, notificationAccess] = await Promise.all([
+      getInboxRoleCapabilities({
+        businessId: req.businessId,
+        schemaName,
+        userId: req.user.userId,
+      }),
+      getNotificationRoleCapabilities({
+        businessId: req.businessId,
+        schemaName,
+        userId: req.user.userId,
+      }),
+    ]);
     return res.json({
       data: {
-        canView,
-        enabledInbox: canView,
+        canView: inboxAccess.canView,
+        enabledInbox: inboxAccess.canView,
         channels: {
-          inApp: canView && access.permissions.push === true,
-          push: canView && access.permissions.push === true,
-          email: canView && access.permissions.email === true,
+          inApp: inboxAccess.canView,
+          push: notificationAccess.permissions.push === true,
+          email: notificationAccess.permissions.email === true,
         },
-        scheduled: canView &&
-          access.scheduled &&
-          access.permissions.scheduled === true,
-        canConfigure: access.canConfigure,
-        canEdit: access.canEdit,
+        scheduled: notificationAccess.scheduled &&
+          notificationAccess.permissions.scheduled === true,
+        canConfigure: inboxAccess.canConfigure,
+        canEdit: {
+          ...notificationAccess.canEdit,
+          inbox: inboxAccess.canConfigure,
+        },
       },
     });
   } catch (error) {
@@ -65,7 +74,7 @@ function sendError(res, error) {
   });
 }
 
-router.get('/', async (req, res) => {
+router.get('/', requireInboxViewAccess, async (req, res) => {
   try {
     const schemaName = await getSchemaName(req);
     const limit = parseLimit(req.query.limit);
@@ -91,37 +100,37 @@ router.get('/', async (req, res) => {
   }
 });
 
-async function requireNotificationConfigurationAccess(req, res, next) {
+async function requirePreferencesReadAccess(req, res, next) {
   try {
     const schemaName = await getSchemaName(req);
-    const access = await getNotificationRoleCapabilities({
-      businessId: req.businessId,
-      schemaName,
-      userId: req.user.userId,
+    const [inboxAccess, notificationAccess] = await Promise.all([
+      getInboxRoleCapabilities({
+        businessId: req.businessId,
+        schemaName,
+        userId: req.user.userId,
+      }),
+      getNotificationRoleCapabilities({
+        businessId: req.businessId,
+        schemaName,
+        userId: req.user.userId,
+      }),
+    ]);
+    if (inboxAccess.canView || notificationAccess.canView) return next();
+    return res.status(403).json({
+      success: false,
+      code: 'NOTIFICATION_CONFIGURATION_FORBIDDEN',
+      message: 'No tienes permiso para consultar estas preferencias',
     });
-    if (access.canConfigure !== true) {
-      return res.status(403).json({
-        success: false,
-        code: 'NOTIFICATION_CONFIGURATION_FORBIDDEN',
-        message: 'No tienes permiso para configurar las notificaciones de este negocio',
-      });
-    }
-    return next();
   } catch (error) {
     return next(error);
   }
 }
 
 async function requirePreferenceUpdatePermission(req, res, next) {
-  const featureRefs = [];
-  if (typeof req.body?.inAppEnabled === 'boolean' ||
-      typeof req.body?.pushEnabled === 'boolean') {
-    featureRefs.push('notifications.push');
-  }
-  if (typeof req.body?.emailEnabled === 'boolean') {
-    featureRefs.push('notifications.email');
-  }
-  if (!featureRefs.length) {
+  const wantsInboxUpdate = typeof req.body?.inAppEnabled === 'boolean';
+  const wantsPushUpdate = typeof req.body?.pushEnabled === 'boolean';
+  const wantsEmailUpdate = typeof req.body?.emailEnabled === 'boolean';
+  if (!wantsInboxUpdate && !wantsPushUpdate && !wantsEmailUpdate) {
     return res.status(400).json({
       success: false,
       message: 'Se requiere una preferencia de canal válida',
@@ -130,14 +139,25 @@ async function requirePreferenceUpdatePermission(req, res, next) {
 
   try {
     const schemaName = await getSchemaName(req);
-    const access = await getNotificationRoleCapabilities({
-      businessId: req.businessId,
-      schemaName,
-      userId: req.user.userId,
-    });
-    const allowed = featureRefs.every(featureRef => (
-      access.canEdit?.[featureRef === 'notifications.email' ? 'email' : 'push'] === true
-    ));
+    const [inboxAccess, notificationAccess] = await Promise.all([
+      wantsInboxUpdate
+        ? getInboxRoleCapabilities({
+          businessId: req.businessId,
+          schemaName,
+          userId: req.user.userId,
+        })
+        : null,
+      wantsPushUpdate || wantsEmailUpdate
+        ? getNotificationRoleCapabilities({
+          businessId: req.businessId,
+          schemaName,
+          userId: req.user.userId,
+        })
+        : null,
+    ]);
+    const allowed = (!wantsInboxUpdate || inboxAccess.canConfigure === true) &&
+      (!wantsPushUpdate || notificationAccess.canEdit?.push === true) &&
+      (!wantsEmailUpdate || notificationAccess.canEdit?.email === true);
     if (!allowed) {
       return res.status(403).json({
         success: false,
@@ -151,7 +171,7 @@ async function requirePreferenceUpdatePermission(req, res, next) {
   }
 }
 
-router.get('/preferences', requireNotificationConfigurationAccess, async (req, res) => {
+router.get('/preferences', requirePreferencesReadAccess, async (req, res) => {
   try {
     const schemaName = await getSchemaName(req);
     const data = await getInboxPreferences({

@@ -609,6 +609,20 @@ router.put('/businesses/:businessId/modules', async (req, res, next) => {
           ON CONFLICT (business_id, feature_id) DO UPDATE SET is_active=TRUE, activated_at=NOW(), updated_at=NOW()
         `, [businessId, featureId]);
       }
+      await client.query(
+        `INSERT INTO public.business_features
+           (business_id, feature_id, is_active, activated_at, created_at, updated_at)
+         SELECT $1, f.id, TRUE, NOW(), NOW(), NOW()
+         FROM public.modules m
+         JOIN public.features f ON f.module_id = m.id AND f.code = 'inbox.view'
+         WHERE m.code = 'inbox'
+           AND m.id = ANY($2::UUID[])
+           AND m.is_active = TRUE
+           AND f.is_active = TRUE
+         ON CONFLICT (business_id, feature_id) DO UPDATE
+           SET is_active = TRUE, activated_at = NOW(), deactivated_at = NULL, updated_at = NOW()`,
+        [businessId, moduleIds]
+      );
       await client.query('COMMIT');
       await Promise.all([
         incrementCacheVersion(navigationVersionKey(businessId)),

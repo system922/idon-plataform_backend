@@ -902,7 +902,7 @@ async function _authorizeSriBackground(schema, invoice, signedXml, claveAcceso, 
             status,
             message: authorized ? null : sriMessage,
           },
-          actionUrl: '/app/pos/pos.einvoicing',
+          actionUrl: '/pos/pos.einvoicing',
           idempotencyKey: `sri:${updatedInvoice.id}:${status}`,
         },
       });

@@ -29,6 +29,13 @@ export function groupNavigationRows(rows) {
   return [...modules.values()];
 }
 
+export function hasNavigationFeature(modules, moduleCode, featureCode) {
+  return modules.some(module =>
+    module.code === moduleCode &&
+    module.features.some(feature => feature.code === featureCode)
+  );
+}
+
 export function coalescePendingRequest(pendingRequests, key, requestFactory) {
   if (pendingRequests.has(key)) {
     return pendingRequests.get(key);

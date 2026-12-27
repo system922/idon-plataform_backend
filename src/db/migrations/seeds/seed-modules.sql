@@ -1,4 +1,4 @@
--- Seed: modules (23 módulos completos)
+-- Seed: modules (24 módulos completos)
 INSERT INTO public.modules (code, name, description, price_monthly, price_annual, icon, sort_order) VALUES
   ('core',         'Centro de Control',        'Módulo base del sistema',         0,      0,       'settings',        0),
   ('pos',          'Punto de Venta',           'Módulo POS para ventas en caja',                    5.00,  50.00,  'shopping-cart',   1),
@@ -20,6 +20,7 @@ INSERT INTO public.modules (code, name, description, price_monthly, price_annual
   ('tracking',     'Rastreo',                  'Rastreo GPS en tiempo real de entregas',            6.00,  60.00,  'map-pin',         18),
   ('queue',        'Turnos y Filas',           'Gestión de turnos y pantalla de llamado',           5.00,  50.00,  'list',            19),
   ('ecommerce',    'Tienda en Línea',          'Catálogo online, carrito y pagos digitales',        20.00,  200.00, 'globe',           20),
-  ('notifications','Notificaciones',           'Push y WhatsApp',                                   4.00,  40.00,  'bell',            21),
-  ('einvoicing',   'Facturación Electrónica',  'Emisión de comprobantes electrónicos SRI Ecuador',  80,  800.00,  'file-text',       22)
+  ('inbox',        'Inbox',                    'Bandeja de notificaciones internas',                1.00,  10.00,  'inbox',           21),
+  ('notifications','Notificaciones',           'Push y WhatsApp',                                   4.00,  40.00,  'bell',            22),
+  ('einvoicing',   'Facturación Electrónica',  'Emisión de comprobantes electrónicos SRI Ecuador',  80,  800.00,  'file-text',       23)
 ON CONFLICT (code) DO NOTHING;

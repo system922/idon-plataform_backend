@@ -10,7 +10,6 @@ import {
   getInboxUnreadCount,
 } from '../services/inboxService.js';
 import {
-  getNotificationCapabilities,
   hasActiveFeatureReadAccess,
 } from '../services/inboxAccessService.js';
 import { pruneSecurityEvents } from '../services/securityEventService.js';
@@ -35,21 +34,37 @@ export async function dispatchInboxOutbox() {
   dispatchRunning = true;
   try {
     const { rows: businesses } = await query(
-      `SELECT id::TEXT AS id, schema_name AS "schemaName"
-       FROM public.businesses
-       WHERE schema_name ~ '^tenant_[A-Za-z0-9_]{1,56}$'
-         AND to_regclass(format('%I.%I', schema_name, 'notification_outbox')) IS NOT NULL
-       ORDER BY schema_name`
+      `SELECT b.id::TEXT AS id,
+              b.schema_name AS "schemaName",
+              BOOL_OR(m.code = 'inbox' AND f.code = 'inbox.view') AS "inboxEnabled",
+              BOOL_OR(m.code = 'notifications' AND f.code = 'notifications.push'
+                AND f.is_premium = FALSE) AS "pushEnabled",
+              BOOL_OR(m.code = 'notifications' AND f.code = 'notifications.email') AS "emailEnabled"
+       FROM public.businesses b
+       LEFT JOIN public.business_modules bm
+         ON bm.business_id = b.id AND bm.is_active = TRUE
+       LEFT JOIN public.modules m
+         ON m.id = bm.module_id AND m.is_active = TRUE
+       LEFT JOIN public.business_features bf
+         ON bf.business_id = b.id AND bf.is_active = TRUE
+       LEFT JOIN public.features f
+         ON f.id = bf.feature_id AND f.module_id = m.id AND f.is_active = TRUE
+       WHERE b.schema_name ~ '^tenant_[A-Za-z0-9_]{1,56}$'
+         AND to_regclass(format('%I.%I', b.schema_name, 'notification_outbox')) IS NOT NULL
+       GROUP BY b.id, b.schema_name
+       HAVING BOOL_OR(m.code = 'inbox' AND f.code = 'inbox.view')
+           OR BOOL_OR(m.code = 'notifications' AND f.code = 'notifications.push'
+             AND f.is_premium = FALSE)
+           OR BOOL_OR(m.code = 'notifications' AND f.code = 'notifications.email')
+       ORDER BY b.schema_name`
     );
     for (const business of businesses) {
-      const capabilities = await getNotificationCapabilities(business.id);
-      if (!capabilities.push && !capabilities.email) continue;
       const schema = assertTenantSchema(business.schemaName);
       const client = await getClient();
       let clientError;
       try {
         await client.query('BEGIN');
-        if (capabilities.push && getIO()) {
+        if ((business.inboxEnabled || business.pushEnabled) && getIO()) {
           const { rows } = await client.query(
           `SELECT o.id::TEXT AS "eventId",
                   o.notification_id::TEXT AS "notificationId",
@@ -72,8 +87,7 @@ export async function dispatchInboxOutbox() {
           [business.id]
           );
           for (const event of rows) {
-            if (!event.inAppEnabled || !event.pushEnabled ||
-                (event.expiresAt && new Date(event.expiresAt) < new Date())) {
+            if (event.expiresAt && new Date(event.expiresAt) < new Date()) {
               await client.query(
                 `UPDATE ${schema}.notification_outbox
                  SET delivered_at = NOW(), attempts = attempts + 1
@@ -83,35 +97,52 @@ export async function dispatchInboxOutbox() {
               continue;
             }
             try {
-              const hasAccess = await hasActiveFeatureReadAccess({
-                businessId: business.id,
-                schemaName: business.schemaName,
-                userId: event.userId,
-                featureCodes: ['notifications.push'],
-                requiredFeatureGroups: event.requiredPermissionGroups || [],
-                dbQuery: client.query.bind(client),
-              });
-              if (!hasAccess) {
+              const [canViewInbox, canReceivePush] = await Promise.all([
+                business.inboxEnabled && event.inAppEnabled
+                  ? hasActiveFeatureReadAccess({
+                    businessId: business.id,
+                    schemaName: business.schemaName,
+                    userId: event.userId,
+                    featureCodes: ['inbox.view'],
+                    requiredFeatureGroups: event.requiredPermissionGroups || [],
+                    dbQuery: client.query.bind(client),
+                  })
+                  : false,
+                business.pushEnabled && event.pushEnabled
+                  ? hasActiveFeatureReadAccess({
+                    businessId: business.id,
+                    schemaName: business.schemaName,
+                    userId: event.userId,
+                    featureCodes: ['notifications.push'],
+                    requiredFeatureGroups: event.requiredPermissionGroups || [],
+                    dbQuery: client.query.bind(client),
+                  })
+                  : false,
+              ]);
+              if (!canViewInbox && !canReceivePush) {
                 await client.query(
                   `UPDATE ${schema}.notification_outbox
                    SET delivered_at = NOW(), attempts = attempts + 1,
-                       last_error = 'Recipient no longer has active notification read permissions'
+                       last_error = 'Recipient no longer has active Inbox or push preferences or permissions'
                    WHERE id = $1`,
                   [event.eventId]
                 );
                 continue;
               }
-              const unreadCount = await getInboxUnreadCount({
-                schemaName: business.schemaName,
-                businessId: business.id,
-                userId: event.userId,
-                dbQuery: client.query.bind(client),
-              });
+              const unreadCount = canViewInbox
+                ? await getInboxUnreadCount({
+                  schemaName: business.schemaName,
+                  businessId: business.id,
+                  userId: event.userId,
+                  dbQuery: client.query.bind(client),
+                })
+                : 0;
               emitToBusinessUser(business.id, event.userId, 'inbox:notification', {
                 eventId: event.eventId,
                 source: 'tenant',
                 id: event.notificationId,
                 unreadCount,
+                channels: { inbox: canViewInbox, push: canReceivePush },
               });
               await client.query(
                 `UPDATE ${schema}.notification_outbox
@@ -138,7 +169,7 @@ export async function dispatchInboxOutbox() {
           }
         }
 
-        if (capabilities.email) {
+        if (business.emailEnabled) {
           const { rows: emailEvents } = await client.query(
             `SELECT o.id::TEXT AS "eventId",
                     n.title,
@@ -279,6 +310,26 @@ export async function notifyUpcomingSubscriptionPayments() {
            OR bh.id IS NOT NULL
            OR (s.status NOT IN ('cancelled', 'expired')
                AND s.next_billing_at <= NOW() + INTERVAL '7 days')
+         )
+         AND EXISTS (
+           SELECT 1
+           FROM public.business_modules bm
+           JOIN public.modules m
+             ON m.id = bm.module_id AND m.is_active = TRUE
+           JOIN public.business_features bf
+             ON bf.business_id = bm.business_id AND bf.is_active = TRUE
+           JOIN public.features f
+             ON f.id = bf.feature_id
+            AND f.module_id = m.id
+            AND f.is_active = TRUE
+           WHERE bm.business_id = b.id
+             AND bm.is_active = TRUE
+             AND (
+               (m.code = 'inbox' AND f.code = 'inbox.view')
+               OR (m.code = 'notifications' AND f.code IN (
+                 'notifications.push', 'notifications.email'
+               ))
+             )
          )
        ORDER BY b.id`
     );

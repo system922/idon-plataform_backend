@@ -46,7 +46,10 @@ router.get('/business-types/:typeId/modules', async (req, res, next) => {
 
         return {
           ...module,
-          features: featuresResult.rows,
+          features: featuresResult.rows.map(feature => ({
+            ...feature,
+            is_required: feature.code === 'inbox.view',
+          })),
         };
       })
     );

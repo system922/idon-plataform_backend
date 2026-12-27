@@ -323,8 +323,11 @@ router.get('/templates/by-business-type/:businessTypeId', async (req, res, next)
       
       modules.push({
         ...module,
-        features: featuresRes.rows,
-        is_suggested: true,
+        features: featuresRes.rows.map(feature => ({
+          ...feature,
+          is_required: feature.is_required || feature.code === 'inbox.view',
+        })),
+        is_suggested: module.code !== 'inbox',
         is_required: module.is_required
       });
     }

@@ -1,7 +1,10 @@
 import { query } from '../config/database.js';
 import logger from '../utils/logger.js';
 import { getFeatureActions, normalizePermissions } from '../utils/permissions.js';
-import { getNotificationRoleCapabilities } from './inboxAccessService.js';
+import {
+  getInboxRoleCapabilities,
+  getNotificationRoleCapabilities,
+} from './inboxAccessService.js';
 
 const toSlug = (str = '') =>
   str.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -28,18 +31,17 @@ export const getNavigationMenu = async (businessId, userId) => {
     }
 
     const { role_id, role_code, role_name, permissions, schema_name: schemaName } = roleResult.rows[0];
-    const notificationAccess = await getNotificationRoleCapabilities({
-      businessId,
-      schemaName,
-      userId,
-    });
+    const [inboxAccess, notificationAccess] = await Promise.all([
+      getInboxRoleCapabilities({ businessId, schemaName, userId }),
+      getNotificationRoleCapabilities({ businessId, schemaName, userId }),
+    ]);
 
     // Get active modules for the business
     const modulesResult = await query(
       `SELECT m.id, m.code, m.name, m.icon, m.icon_code, m.sort_order
        FROM public.business_modules bm
        JOIN public.modules m ON bm.module_id = m.id
-       WHERE bm.business_id = $1 AND bm.is_active = true
+       WHERE bm.business_id = $1 AND bm.is_active = true AND m.is_active = true
        ORDER BY m.sort_order ASC`,
       [businessId]
     );
@@ -65,16 +67,27 @@ export const getNavigationMenu = async (businessId, userId) => {
 
       // Build menu pages from features
       const pages = features.flatMap(feature => {
-        if (feature.code === 'notifications.push' && !notificationAccess.canView) return [];
+        if (feature.code === 'inbox.view' && !inboxAccess.canView) return [];
+        const notificationAction = {
+          'notifications.push': 'push',
+          'notifications.email': 'email',
+          'notifications.scheduled': 'scheduled',
+        }[feature.code];
+        if (
+          notificationAction &&
+          notificationAccess.permissions[notificationAction] !== true
+        ) return [];
         const actions = [...new Set([
           ...getFeatureActions(permissions, feature.id),
           ...getFeatureActions(permissions, feature.code),
         ])];
-        if (
-          feature.code !== 'notifications.push' &&
-          !actions.includes('read')
-        ) return [];
-        if (feature.code === 'notifications.push') actions.push('read');
+        if (feature.code === 'inbox.view') {
+          actions.push('read');
+          if (inboxAccess.canConfigure) actions.push('update');
+        } else if (notificationAction) {
+          actions.push('read');
+          if (notificationAccess.canEdit[notificationAction]) actions.push('update');
+        } else if (!actions.includes('read')) return [];
         return [{
           id: feature.id,
           code: feature.code,
@@ -146,29 +159,47 @@ export const getNavigationMenuLevel3 = async (businessId, userId, schema) => {
     logger.info(`[MENU-L3] Permissions JSON extraído:\n${permissions}`);
 
     const perms = normalizePermissions(permissions);
-    const notificationAccess = await getNotificationRoleCapabilities({
-      businessId,
-      schemaName: schema,
-      userId,
-    });
-    if (notificationAccess.canView) {
-      let notificationModule = perms.find(permission =>
-        permission.modulo === notificationAccess.moduleId ||
-        permission.modulo === 'notifications'
+    const [inboxAccess, notificationAccess] = await Promise.all([
+      getInboxRoleCapabilities({ businessId, schemaName: schema, userId }),
+      getNotificationRoleCapabilities({ businessId, schemaName: schema, userId }),
+    ]);
+    const addCapabilityPermission = (moduleId, moduleCode, featureId, canView, canEdit) => {
+      if (!canView || !featureId) return;
+      let modulePermission = perms.find(permission =>
+        permission.modulo === moduleId || permission.modulo === moduleCode
       );
-      if (!notificationModule) {
-        notificationModule = { modulo: notificationAccess.moduleId, features: [] };
-        perms.push(notificationModule);
+      if (!modulePermission) {
+        modulePermission = { modulo: moduleId, features: [] };
+        perms.push(modulePermission);
       }
-      if (!notificationModule.features.some(feature =>
-        (typeof feature === 'string' ? feature : feature?.id) ===
-        notificationAccess.featureIds.push
-      )) {
-        notificationModule.features.push({
-          id: notificationAccess.featureIds.push,
-          actions: ['read'],
-        });
+      let featurePermission = modulePermission.features.find(feature =>
+        feature.id === featureId
+      );
+      if (!featurePermission) {
+        featurePermission = { id: featureId, actions: [] };
+        modulePermission.features.push(featurePermission);
       }
+      featurePermission.actions = [...new Set([
+        ...(featurePermission.actions || []),
+        'read',
+        ...(canEdit ? ['update'] : []),
+      ])];
+    };
+    addCapabilityPermission(
+      inboxAccess.moduleId,
+      'inbox',
+      inboxAccess.featureId,
+      inboxAccess.canView,
+      inboxAccess.canConfigure
+    );
+    for (const featureCode of ['push', 'email', 'scheduled']) {
+      addCapabilityPermission(
+        notificationAccess.moduleId,
+        'notifications',
+        notificationAccess.featureIds[featureCode],
+        notificationAccess.permissions[featureCode] === true,
+        notificationAccess.canEdit[featureCode] === true
+      );
     }
     logger.info(`[MENU-L3] Permissions parseados: ${JSON.stringify(perms, null, 2)}`);
 
@@ -177,7 +208,7 @@ export const getNavigationMenuLevel3 = async (businessId, userId, schema) => {
       `SELECT m.id, m.code, m.name, m.icon, m.icon_code, m.sort_order
          FROM public.business_modules bm
          JOIN public.modules m ON bm.module_id = m.id
-        WHERE bm.business_id = $1 AND bm.is_active = true
+        WHERE bm.business_id = $1 AND bm.is_active = true AND m.is_active = true
         ORDER BY m.sort_order ASC`, [businessId]
     );
     const modules = modulesResult.rows;
@@ -198,7 +229,15 @@ export const getNavigationMenuLevel3 = async (businessId, userId, schema) => {
         [module.id]
       );
       const allowedFeatures = featuresResult.rows.filter(feature => {
-        if (feature.code === 'notifications.push') return notificationAccess.canView;
+        if (feature.code === 'inbox.view') return inboxAccess.canView;
+        const notificationAction = {
+          'notifications.push': 'push',
+          'notifications.email': 'email',
+          'notifications.scheduled': 'scheduled',
+        }[feature.code];
+        if (notificationAction) {
+          return notificationAccess.permissions[notificationAction] === true;
+        }
         return getFeatureActions(perms, feature.id).includes('read') ||
           getFeatureActions(perms, feature.code).includes('read');
       });

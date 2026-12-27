@@ -133,9 +133,42 @@ export async function getNotificationCapabilities(businessId, dbQuery = query) {
   return capabilities;
 }
 
-export async function hasInboxPushEnabled(businessId, dbQuery = query) {
-  const capabilities = await getNotificationCapabilities(businessId, dbQuery);
-  return capabilities.push;
+export async function getInboxCapabilities(businessId, dbQuery = query) {
+  const capabilities = {
+    moduleEnabled: false,
+    featureEnabled: false,
+    moduleId: null,
+    featureId: null,
+  };
+  if (!businessId) return capabilities;
+
+  const { rows } = await dbQuery(
+    `SELECT m.id::TEXT AS "moduleId",
+            f.id::TEXT AS "featureId"
+     FROM public.business_modules bm
+     JOIN public.modules m
+       ON m.id = bm.module_id
+      AND m.code = 'inbox'
+      AND m.is_active = TRUE
+     LEFT JOIN public.business_features bf
+       ON bf.business_id = bm.business_id
+      AND bf.is_active = TRUE
+     LEFT JOIN public.features f
+       ON f.id = bf.feature_id
+      AND f.module_id = m.id
+      AND f.code = 'inbox.view'
+      AND f.is_active = TRUE
+     WHERE bm.business_id = $1::UUID
+       AND bm.is_active = TRUE`,
+    [businessId]
+  );
+  if (!rows.length) return capabilities;
+
+  capabilities.moduleEnabled = true;
+  capabilities.moduleId = rows[0].moduleId;
+  capabilities.featureId = rows.find(row => row.featureId)?.featureId || null;
+  capabilities.featureEnabled = Boolean(capabilities.featureId);
+  return capabilities;
 }
 
 function isBusinessAdminRole(role) {
@@ -156,11 +189,10 @@ export async function getNotificationRoleCapabilities({
 }) {
   const capabilities = await getNotificationCapabilities(businessId, dbQuery);
   const emptyFeatureAccess = { push: false, email: false, scheduled: false };
-  if (!userId || !capabilities.moduleEnabled || !capabilities.push) {
+  if (!userId || !capabilities.moduleEnabled) {
     return {
       ...capabilities,
       canView: false,
-      enabledInbox: false,
       canConfigure: false,
       canEdit: emptyFeatureAccess,
       permissions: emptyFeatureAccess,
@@ -242,9 +274,86 @@ export async function getNotificationRoleCapabilities({
   return {
     ...capabilities,
     canView,
-    enabledInbox: canView,
     canConfigure,
     canEdit,
     permissions: featureStates,
+  };
+}
+
+export async function getInboxRoleCapabilities({
+  businessId,
+  schemaName,
+  userId,
+  dbQuery = query,
+}) {
+  const capabilities = await getInboxCapabilities(businessId, dbQuery);
+  const disabled = {
+    ...capabilities,
+    enabledInbox: false,
+    canView: false,
+    canConfigure: false,
+    permissions: { view: false, configure: false },
+  };
+  if (
+    !userId ||
+    !capabilities.moduleEnabled ||
+    !capabilities.featureEnabled
+  ) return disabled;
+
+  const schema = quoteTenantSchema(schemaName);
+  const { rows: membershipRows } = await dbQuery(
+    `SELECT bu.is_owner AS "isOwner",
+            r.code AS "roleCode",
+            r.name AS "roleName",
+            r.permissions
+     FROM public.business_users bu
+     LEFT JOIN public.roles r ON r.id = bu.role_id
+     WHERE bu.business_id = $1::UUID
+       AND bu.user_id = $2::UUID
+       AND bu.is_active = TRUE
+     LIMIT 1`,
+    [businessId, userId]
+  );
+  let tenantRole = null;
+  if (schema) {
+    const { rows } = await dbQuery(
+      `SELECT r.name AS "roleName", r.permissions
+       FROM ${schema}.users u
+       LEFT JOIN ${schema}.roles r ON r.id = u.role_id
+       WHERE u.id = $1::UUID AND u.is_active = TRUE
+       LIMIT 1`,
+      [userId]
+    );
+    tenantRole = rows[0] || null;
+  }
+
+  const membership = membershipRows[0];
+  const isBusinessAdmin = membership?.isOwner === true ||
+    isBusinessAdminRole(membership?.roleCode) ||
+    isBusinessAdminRole(membership?.roleName) ||
+    isBusinessAdminRole(tenantRole?.roleName);
+  const permissionSets = [
+    tenantRole?.permissions,
+    membership?.permissions,
+  ].filter(Boolean);
+  const hasAction = action => permissionSets.some(permissions =>
+    normalizePermissions(permissions).some(modulePermission =>
+      (modulePermission.modulo === capabilities.moduleId ||
+        modulePermission.modulo === 'inbox') &&
+      modulePermission.features.some(feature =>
+        (feature.id === capabilities.featureId || feature.id === 'inbox.view') &&
+        feature.actions.includes(action)
+      )
+    )
+  );
+  const canView = isBusinessAdmin || hasAction('read');
+  const canConfigure = isBusinessAdmin || hasAction('update');
+
+  return {
+    ...capabilities,
+    enabledInbox: canView,
+    canView,
+    canConfigure,
+    permissions: { view: canView, configure: canConfigure },
   };
 }

@@ -19,9 +19,11 @@ import {
   getNavigationActions,
   getNavigationFeatures,
 } from '../utils/permissions.js';
+import { getInboxRoleCapabilities } from '../services/inboxAccessService.js';
 import {
   coalescePendingRequest,
   groupNavigationRows,
+  hasNavigationFeature,
 } from '../utils/navigationRows.js';
 
 const router = express.Router();
@@ -66,13 +68,16 @@ async function loadNavigationModules(businessId, schemaName = null) {
           f.description AS feature_description,
           f.icon_code AS feature_icon_code
         FROM public.business_modules bm
-        JOIN public.modules m ON m.id = bm.module_id
+        JOIN public.modules m
+          ON m.id = bm.module_id
+         AND m.is_active = TRUE
         LEFT JOIN public.business_features bf
           ON bf.business_id = bm.business_id
          AND bf.is_active = TRUE
         LEFT JOIN public.features f
           ON f.id = bf.feature_id
          AND f.module_id = m.id
+         AND f.is_active = TRUE
         WHERE ${schemaFilter}
           AND bm.is_active = TRUE
         ORDER BY m.sort_order ASC, f.name ASC
@@ -1324,6 +1329,8 @@ router.get('/navigation', async (req, res, next) => {
       return res.json(response);
     };
 
+    let inboxAccess = { canView: false };
+
     // ─── FUNCIÓN PARA CONSTRUIR PÁGINAS (SOLO FEATURES) ───
     const buildModulePages = (
       mod,
@@ -1400,15 +1407,32 @@ router.get('/navigation', async (req, res, next) => {
       ].some(isCashierRole);
 
       const allModules = await loadNavigationModules(null, schemaName);
+      if (hasNavigationFeature(allModules, 'inbox', 'inbox.view')) {
+        inboxAccess = await getInboxRoleCapabilities({
+          businessId,
+          schemaName,
+          userId,
+        });
+      }
 
       const menuModules = [];
       for (const mod of allModules) {
         const bizFeatures = mod.features;
 
         const notificationFullAccess = mod.code === 'notifications' && notificationAdminAccess;
+        const inboxFullAccess = mod.code === 'inbox' && inboxAccess.canView;
         let allowedFeatures = notificationFullAccess
           ? bizFeatures
-          : getNavigationFeatures(bizFeatures, rolePermissions, ownerIdentity);
+          : getNavigationFeatures(
+            bizFeatures,
+            rolePermissions,
+            ownerIdentity || inboxFullAccess
+          );
+        if (mod.code === 'inbox') {
+          allowedFeatures = allowedFeatures.filter(feature =>
+            feature.code !== 'inbox.view' || inboxAccess.canView
+          );
+        }
         const treasuryAdminReadFeatures = notificationAdminAccess && mod.code === 'accounting'
           ? ['treasury.reconcile_business']
           : [];
@@ -1432,7 +1456,7 @@ router.get('/navigation', async (req, res, next) => {
           mod,
           allowedFeatures,
           rolePermissions,
-          ownerIdentity || notificationFullAccess,
+          ownerIdentity || notificationFullAccess || inboxFullAccess,
           treasuryAdminReadFeatures
         );
         // ✅ SOLO agregar módulo si tiene páginas (features)
@@ -1511,6 +1535,13 @@ router.get('/navigation', async (req, res, next) => {
 
     // ─── OBTENER MÓDULOS ACTIVOS ──────────────────────────────────────────
     const modules = await loadNavigationModules(business_id);
+    if (hasNavigationFeature(modules, 'inbox', 'inbox.view')) {
+      inboxAccess = await getInboxRoleCapabilities({
+        businessId,
+        schemaName: context.schemaName,
+        userId,
+      });
+    }
     const notificationAdminAccess = ownerIdentity ||
       is_owner === true ||
       isBusinessAdminRole(role_code) ||
@@ -1531,9 +1562,19 @@ router.get('/navigation', async (req, res, next) => {
       console.log(`[NAV] Módulo ${mod.code} → features: [${featureRows.map(f => f.code).join(', ')}]`);
 
       const notificationFullAccess = mod.code === 'notifications' && notificationAdminAccess;
+      const inboxFullAccess = mod.code === 'inbox' && inboxAccess.canView;
       let allowedFeatures = notificationFullAccess
         ? featureRows
-        : getNavigationFeatures(featureRows, userRolePermissions, ownerIdentity);
+        : getNavigationFeatures(
+          featureRows,
+          userRolePermissions,
+          ownerIdentity || inboxFullAccess
+        );
+      if (mod.code === 'inbox') {
+        allowedFeatures = allowedFeatures.filter(feature =>
+          feature.code !== 'inbox.view' || inboxAccess.canView
+        );
+      }
       const treasuryAdminReadFeatures = notificationAdminAccess && mod.code === 'accounting'
         ? ['treasury.reconcile_business']
         : [];
@@ -1557,7 +1598,7 @@ router.get('/navigation', async (req, res, next) => {
         mod,
         allowedFeatures,
         userRolePermissions,
-        ownerIdentity || notificationFullAccess,
+        ownerIdentity || notificationFullAccess || inboxFullAccess,
         treasuryAdminReadFeatures
       );
       // ✅ SOLO agregar módulo si tiene páginas (features)

@@ -7,7 +7,7 @@ const userId = '123e4567-e89b-12d3-a456-426614174002';
 const notificationId = '123e4567-e89b-12d3-a456-426614174003';
 const schemaName = 'tenant_low_stock_test';
 
-function createClient({ featureEnabled = true } = {}) {
+function createClient({ inboxEnabled = true } = {}) {
   const calls = [];
   return {
     calls,
@@ -16,13 +16,14 @@ function createClient({ featureEnabled = true } = {}) {
       if (text.includes('FROM public.businesses') && text.includes('schema_name AS')) {
         return { rows: [{ id: businessId, schemaName }] };
       }
-      if (text.includes('FROM public.business_modules bm')) {
+      if (text.includes("m.code = 'inbox'")) {
         return {
-          rows: featureEnabled
-            ? [{ id: 'feature-push', code: 'notifications.push', isPremium: false }]
-            : [],
+          rows: inboxEnabled
+            ? [{ moduleId: 'inbox-module', featureId: 'inbox-view' }]
+            : [{ moduleId: 'inbox-module', featureId: null }],
         };
       }
+      if (text.includes("m.code = 'notifications'")) return { rows: [] };
       if (text.includes('FROM public.businesses WHERE id = $1 AND schema_name = $2')) {
         return { rows: [{ id: businessId }] };
       }
@@ -31,14 +32,14 @@ function createClient({ featureEnabled = true } = {}) {
           rows: [{
             id: userId,
             permissions: [{
-              modulo: 'notifications',
-              features: [{ id: 'feature-push', actions: ['read'] }],
+              modulo: 'inbox',
+              features: [{ id: 'inbox-view', actions: ['read'] }],
             }],
           }],
         };
       }
       if (text.includes('SELECT f.id::TEXT AS id, f.code')) {
-        return { rows: [{ id: 'feature-push', code: 'notifications.push' }] };
+        return { rows: [{ id: 'inbox-view', code: 'inbox.view' }] };
       }
       if (text.includes('INSERT INTO') && text.includes('.notifications')) {
         return { rows: [{ id: notificationId }] };
@@ -49,7 +50,7 @@ function createClient({ featureEnabled = true } = {}) {
 }
 
 test('low stock notification checks feature access before inserting tenant records', async () => {
-  const client = createClient({ featureEnabled: false });
+  const client = createClient({ inboxEnabled: false });
   const result = await createLowStockNotification({
     businessId,
     product: { id: 41, name: 'Producto de prueba', code: 'PROD-41' },
@@ -89,7 +90,7 @@ test('low stock notification writes typed warning, recipients, and outbox in the
   assert.equal(insert.values[1], 'OPERATIONAL');
   assert.equal(insert.values[2], 'WARNING');
   assert.equal(insert.values[3], 'ROLE');
-  assert.equal(insert.values[7], '/app/inventory');
+  assert.equal(insert.values[7], '/inventory');
   assert.match(insert.values[11], /^low_stock:.*:low_stock:\d{4}-\d{2}-\d{2}$/);
   assert.deepEqual(details, {
     productId: 41,

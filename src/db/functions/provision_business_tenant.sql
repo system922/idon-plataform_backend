@@ -457,8 +457,8 @@ BEGIN
     )', p_schema_name, p_schema_name);
   v_table_count := v_table_count + 1;
 
-  -- Inbox is core infrastructure and is provisioned for every tenant,
-  -- independently of the optional email/push notifications module.
+  -- Shared notification storage is provisioned only when either module is selected.
+  IF ANY_MATCH(v_modules, 'inbox') OR ANY_MATCH(v_modules, 'notifications') THEN
   BEGIN
     EXECUTE format(
       'CREATE TYPE %I.notification_type AS ENUM (
@@ -593,6 +593,7 @@ BEGIN
   EXECUTE format('CREATE INDEX IF NOT EXISTS notification_outbox_pending_idx ON %I.notification_outbox (available_at, created_at) WHERE delivered_at IS NULL', p_schema_name);
   EXECUTE format('CREATE INDEX IF NOT EXISTS notification_email_outbox_pending_idx ON %I.notification_email_outbox (available_at, created_at) WHERE delivered_at IS NULL', p_schema_name);
   v_table_count := v_table_count + 6;
+  END IF;
 
 
   -- ── settings (sin FK) -───── Configuración general del negocio en formato clave-valor.

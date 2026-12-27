@@ -223,6 +223,10 @@ INSERT INTO public.features (code, name, description, module_id, is_premium) SEL
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'ecommerce.abandoned',    'Carritos abandonados',         'Recuperar ventas de carritos no completados',     id, TRUE  FROM public.modules WHERE code='ecommerce' ON CONFLICT (code) DO NOTHING;
 
 -- ══════════════════════════════════════════════════════
+-- INBOX
+-- ══════════════════════════════════════════════════════
+INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'inbox.view', 'Bandeja Inbox', 'Consultar y gestionar notificaciones internas del negocio', id, FALSE FROM public.modules WHERE code='inbox' ON CONFLICT (code) DO NOTHING;
+
 -- NOTIFICATIONS
 -- ══════════════════════════════════════════════════════
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'notifications.push',     'Notificaciones push',          'Alertas push en app móvil o navegador',           id, FALSE FROM public.modules WHERE code='notifications' ON CONFLICT (code) DO NOTHING;

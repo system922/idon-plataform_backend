@@ -1,3 +1,15 @@
+CREATE TABLE IF NOT EXISTS public.refresh_tokens (
+  user_id UUID NOT NULL,
+  user_source TEXT NOT NULL,
+  schema_name TEXT,
+  token TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, user_source)
+);
+
 CREATE TABLE IF NOT EXISTS public.refresh_token_families (
   family_id UUID PRIMARY KEY,
   user_id UUID NOT NULL,

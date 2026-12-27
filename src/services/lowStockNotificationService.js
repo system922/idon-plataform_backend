@@ -1,6 +1,6 @@
 import { getClient } from '../config/database.js';
 import { quoteTenantSchema } from '../utils/tenantSchema.js';
-import { hasInboxPushEnabled } from './inboxAccessService.js';
+import { getInboxCapabilities } from './inboxAccessService.js';
 import { createInboxNotification } from './inboxService.js';
 
 const TENANT_SCHEMA_PATTERN = /^tenant_[A-Za-z0-9_]{1,56}$/;
@@ -74,7 +74,8 @@ export async function createLowStockNotification({
     const tenantSchema = assertTenantSchema(business.schemaName);
 
     const dbQuery = client.query.bind(client);
-    if (!(await hasInboxPushEnabled(business.id, dbQuery))) {
+    const inboxCapabilities = await getInboxCapabilities(business.id, dbQuery);
+    if (!inboxCapabilities.moduleEnabled || !inboxCapabilities.featureEnabled) {
       return { created: false, reason: 'FEATURE_NOT_ENABLED' };
     }
 
@@ -107,7 +108,7 @@ export async function createLowStockNotification({
           stockActual: actual,
           stockMinimo: minimum,
         },
-        actionUrl: '/app/inventory',
+        actionUrl: '/inventory',
         idempotencyKey: `low_stock:${business.id}:${productId}:${level}:${day}`,
       },
     });

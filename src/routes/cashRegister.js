@@ -1548,7 +1548,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
         notification: {
           title: 'Diferencia en cierre de caja',
           message: `Se detectó una diferencia de ${diffTotal} en el cierre de caja.`,
-          actionUrl: '/app/pos/cash_register',
+          actionUrl: '/pos/pos.cash_register',
           requiredPermissionGroups: [['pos.cash_register']],
         },
       });

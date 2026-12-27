@@ -147,6 +147,17 @@ router.post('/requests/:requestId/save-modules', async (req, res, next) => {
           [requestId, featureId]
         );
       }
+      await client.query(
+        `INSERT INTO public.business_registration_request_features
+           (id, request_id, feature_id)
+         SELECT gen_random_uuid(), $1, f.id
+         FROM public.business_registration_request_modules brm
+         JOIN public.modules m ON m.id = brm.module_id AND m.code = 'inbox'
+         JOIN public.features f ON f.module_id = m.id AND f.code = 'inbox.view'
+         WHERE brm.request_id = $1
+         ON CONFLICT (request_id, feature_id) DO NOTHING`,
+        [requestId]
+      );
       await client.query('COMMIT');
       res.json({ ok: true, message: 'Selección guardada correctamente' });
     } catch (err) {

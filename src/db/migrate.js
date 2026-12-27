@@ -25,6 +25,13 @@ export function replaceTenantSchema(sql, schemaName) {
   return processedSql;
 }
 
+export const sortMigrationFiles = (files) => [...files].sort((a, b) => {
+  const aVersion = /^(\d+)-/.exec(a)?.[1];
+  const bVersion = /^(\d+)-/.exec(b)?.[1];
+  if (!aVersion || !bVersion) return a.localeCompare(b);
+  return Number(aVersion) - Number(bVersion) || a.localeCompare(b);
+});
+
 // Helper para verificar existencia de directorio
 const exists = async (p) => {
   try { await access(p); return true; }
@@ -97,7 +104,7 @@ export const migrateTenantModule = async (client, schemaName, moduleName) => {
   
   try {
     const files = await readdir(moduleDir);
-    const sortedFiles = files.filter(f => f.endsWith('.sql')).sort();
+    const sortedFiles = sortMigrationFiles(files.filter(f => f.endsWith('.sql')));
 
     // Crear tabla de migraciones si no existe
     await client.query(`
@@ -283,7 +290,7 @@ export const migrateControlPlane = async () => {
     
     if (await exists(controlPlaneMigrationsDir)) {
       const files = await readdir(controlPlaneMigrationsDir);
-      const sortedFiles = files.filter(f => f.endsWith('.sql')).sort();
+      const sortedFiles = sortMigrationFiles(files.filter(f => f.endsWith('.sql')));
 
       for (const file of sortedFiles) {
         const filePath = path.join(controlPlaneMigrationsDir, file);
@@ -390,10 +397,14 @@ const migrateActiveTenants = async ({ expectedCount, receivablesOnly = false } =
 
 export const migrateInboxAllTenants = async () => {
   const { rows: tenants } = await query(`
-    SELECT id::TEXT AS business_id, schema_name
-    FROM public.businesses
-    WHERE schema_name ~ '^tenant_[A-Za-z0-9_]{1,56}$'
-    ORDER BY schema_name
+    SELECT DISTINCT b.id::TEXT AS business_id, b.schema_name
+    FROM public.businesses b
+    JOIN public.business_modules bm
+      ON bm.business_id = b.id AND bm.is_active = TRUE
+    JOIN public.modules m
+      ON m.id = bm.module_id AND m.code = 'inbox' AND m.is_active = TRUE
+    WHERE b.schema_name ~ '^tenant_[A-Za-z0-9_]{1,56}$'
+    ORDER BY b.schema_name
   `);
   logger.info(`Tenants seleccionados para la migración del inbox: ${tenants.length}`);
   for (const tenant of tenants) {

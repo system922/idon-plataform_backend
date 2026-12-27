@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   isAllowedInboxActionUrl,
+  createInboxNotification,
   listInbox,
   resolveRecipients,
   updateInboxPreference,
@@ -65,6 +66,7 @@ test('tenant and system cursor placeholders remain aligned with their parameter 
 
 test('action links allow approved internal routes and reject external destinations', () => {
   assert.equal(isAllowedInboxActionUrl('/inventario'), true);
+  assert.equal(isAllowedInboxActionUrl('/inventory'), true);
   assert.equal(isAllowedInboxActionUrl('/inventario/productos'), true);
   assert.equal(isAllowedInboxActionUrl('/core/core.roles'), true);
   assert.equal(isAllowedInboxActionUrl('/pos/pos.cash_register'), true);
@@ -122,7 +124,10 @@ test('email preferences can be saved when email is active without push', async (
   const calls = [];
   const dbQuery = async (text, params = []) => {
     calls.push({ text, params });
-    if (text.includes('FROM public.business_modules bm')) {
+    if (text.includes("m.code = 'inbox'")) {
+      return { rows: [{ moduleId: 'inbox-module-id', featureId: null }] };
+    }
+    if (text.includes("m.code = 'notifications'")) {
       return {
         rows: [{
           moduleId: 'notifications-module-id',
@@ -146,6 +151,163 @@ test('email preferences can be saved when email is active without push', async (
     preference: { type: 'CUSTOM', emailEnabled: true },
   });
 
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].params[4], true);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].params[4], true);
+});
+
+test('persists inbox recipients and realtime outbox when Notifications is inactive', async () => {
+  const calls = [];
+  const client = {
+    async query(text, params = []) {
+      calls.push({ text, params });
+      if (text.includes("m.code = 'inbox'")) {
+        return { rows: [{ moduleId: 'inbox-module-id', featureId: 'inbox-view-id' }] };
+      }
+      if (text.includes("m.code = 'notifications'")) return { rows: [] };
+      if (text.includes('SELECT id FROM public.businesses')) {
+        return { rows: [{ id: businessId }] };
+      }
+      if (text.includes('SELECT f.id::TEXT AS id, f.code')) {
+        return { rows: [{ id: 'inbox-view-id', code: 'inbox.view' }] };
+      }
+      if (text.includes('SELECT u.id, r.permissions')) {
+        return {
+          rows: [{
+            id: userId,
+            permissions: [{
+              modulo: 'inbox',
+              features: [{ id: 'inbox-view-id', actions: ['read'] }],
+            }],
+          }],
+        };
+      }
+      if (text.includes('INSERT INTO "tenant_inbox_test".notifications')) {
+        return { rows: [{ id: 'inbox-notification-id' }] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const result = await createInboxNotification({
+    client,
+    businessId,
+    schemaName,
+    notification: {
+      type: 'CUSTOM',
+      category: 'SYSTEM',
+      severity: 'INFO',
+      audience: { type: 'ROLE' },
+      title: 'Inbox only',
+      message: 'Persisted without Notifications',
+    },
+  });
+
+  assert.equal(result.created, true);
+  assert.deepEqual(result.inboxRecipients, [userId]);
+  assert.equal(calls.some(({ text }) =>
+    text.includes('INSERT INTO "tenant_inbox_test".notification_recipients')
+  ), true);
+  assert.equal(calls.some(({ text }) =>
+    text.includes('INSERT INTO "tenant_inbox_test".notification_outbox')
+  ), true);
+  assert.equal(calls.some(({ text }) =>
+    text.includes('INSERT INTO "tenant_inbox_test".notification_email_outbox')
+  ), false);
+});
+
+test('notification push and email recipients resolve without an Inbox module', async () => {
+  const calls = [];
+  const client = {
+    async query(text, params = []) {
+      calls.push({ text, params });
+      if (text.includes("m.code = 'inbox'")) return { rows: [] };
+      if (text.includes("m.code = 'notifications'")) {
+        return {
+          rows: [
+            {
+              moduleId: 'notifications-module-id',
+              id: 'push-feature-id',
+              code: 'notifications.push',
+              isPremium: false,
+            },
+            {
+              moduleId: 'notifications-module-id',
+              id: 'email-feature-id',
+              code: 'notifications.email',
+              isPremium: false,
+            },
+          ],
+        };
+      }
+      if (text.includes('SELECT id FROM public.businesses')) {
+        return { rows: [{ id: businessId }] };
+      }
+      if (text.includes('SELECT f.id::TEXT AS id, f.code')) {
+        return {
+          rows: [
+            { id: 'push-feature-id', code: 'notifications.push' },
+            { id: 'email-feature-id', code: 'notifications.email' },
+          ],
+        };
+      }
+      if (text.includes('SELECT u.id, r.permissions')) {
+        return {
+          rows: [{
+            id: userId,
+            permissions: [{
+              modulo: 'notifications',
+              features: [
+                { id: 'push-feature-id', actions: ['read'] },
+                { id: 'email-feature-id', actions: ['read'] },
+              ],
+            }],
+          }],
+        };
+      }
+      if (text.includes('INSERT INTO "tenant_inbox_test".notifications')) {
+        return { rows: [{ id: 'notification-only-id' }] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const result = await createInboxNotification({
+    client,
+    businessId,
+    schemaName,
+    notification: {
+      type: 'CUSTOM',
+      category: 'SYSTEM',
+      severity: 'INFO',
+      audience: { type: 'ROLE' },
+      title: 'Notification channels only',
+      message: 'Delivered without Inbox access',
+    },
+  });
+
+  assert.equal(result.created, true);
+  assert.deepEqual(result.inboxRecipients, []);
+  assert.deepEqual(result.recipients, [userId]);
+  assert.deepEqual(result.emailRecipients, [userId]);
+  const pushOutboxInsert = calls.find(({ text }) =>
+    text.includes('INSERT INTO "tenant_inbox_test".notification_outbox')
+  );
+  assert.ok(pushOutboxInsert);
+  assert.match(
+    pushOutboxInsert.text,
+    /\(u\.id = ANY\(\$4::UUID\[\]\) AND COALESCE\(p\.in_app_enabled, TRUE\) = TRUE\)/
+  );
+  assert.match(
+    pushOutboxInsert.text,
+    /\(u\.id = ANY\(\$5::UUID\[\]\) AND COALESCE\(p\.push_enabled, TRUE\) = TRUE\)/
+  );
+  assert.equal(calls.some(({ text }) =>
+    text.includes('INSERT INTO "tenant_inbox_test".notification_email_outbox')
+  ), true);
+  const recipientFeatureLookups = calls.filter(({ text }) =>
+    text.includes('SELECT f.id::TEXT AS id, f.code')
+  );
+  assert.equal(recipientFeatureLookups.some(({ params }) =>
+    params.some(value => Array.isArray(value) && value.includes('inbox.view'))
+  ), false);
 });
