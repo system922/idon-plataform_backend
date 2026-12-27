@@ -40,6 +40,83 @@ router.get('/', authMiddleware, async (req, res) => {
   }
 });
 
+router.post('/', authMiddleware, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    const parsed = parseRecipePayload(req.body);
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
+    }
+
+    const { productId, description, yieldQty, yieldUnit } = parsed.value;
+    const productResult = await query(
+      `SELECT id, product_type FROM "${schema}".products WHERE id = $1`,
+      [productId]
+    );
+    if (!productResult.rows.length) {
+      return res.status(404).json({ error: 'El producto seleccionado no existe' });
+    }
+    if (productResult.rows[0].product_type !== 'MANUFACTURED') {
+      return res.status(400).json({ error: 'El producto debe ser de tipo compuesto' });
+    }
+
+    const result = await query(`
+      INSERT INTO "${schema}".recipes
+        (product_id, description, yield_qty, yield_unit, is_active)
+      VALUES ($1, $2, $3, $4, true)
+      RETURNING *
+    `, [productId, description, yieldQty, yieldUnit]);
+
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Este producto ya tiene una composición configurada' });
+    }
+    console.error('❌ Error en POST /recipes:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/:id', authMiddleware, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    const parsed = parseRecipePayload(req.body);
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
+    }
+
+    const { productId, description, yieldQty, yieldUnit } = parsed.value;
+    const productResult = await query(
+      `SELECT id, product_type FROM "${schema}".products WHERE id = $1`,
+      [productId]
+    );
+    if (!productResult.rows.length) {
+      return res.status(404).json({ error: 'El producto seleccionado no existe' });
+    }
+    if (productResult.rows[0].product_type !== 'MANUFACTURED') {
+      return res.status(400).json({ error: 'El producto debe ser de tipo compuesto' });
+    }
+
+    const result = await query(`
+      UPDATE "${schema}".recipes
+      SET product_id = $1, description = $2, yield_qty = $3, yield_unit = $4, updated_at = NOW()
+      WHERE id = $5 AND is_active = true
+      RETURNING *
+    `, [productId, description, yieldQty, yieldUnit, req.params.id]);
+    if (!result.rows.length) {
+      return res.status(404).json({ error: 'La composición no existe o está inactiva' });
+    }
+
+    res.json(result.rows[0]);
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Este producto ya tiene una composición configurada' });
+    }
+    console.error('❌ Error en PUT /recipes/:id:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.post('/:id/ingredients', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
@@ -64,9 +141,13 @@ router.post('/:id/ingredients', authMiddleware, async (req, res) => {
     }
     
     const material = materialCheck.rows[0];
-    const finalUnitCost = unit_cost || material.unit_cost || 0;
-    const finalConversion = conversion_factor || 1;
-    const finalTotalCost = Number(quantity) * Number(finalConversion) * Number(finalUnitCost);
+    const finalUnitCost = unit_cost == null ? Number(material.unit_cost || 0) : Number(unit_cost);
+    const finalConversion = conversion_factor == null ? 1 : Number(conversion_factor);
+    if (!Number.isFinite(finalConversion) || finalConversion <= 0 ||
+        !Number.isFinite(finalUnitCost) || finalUnitCost < 0) {
+      return res.status(400).json({ error: 'El costo y el factor de conversión deben ser válidos' });
+    }
+    const finalTotalCost = Number(quantity) / finalConversion * finalUnitCost;
     const finalUnit = unit || material.unit || 'unidad';
     
     const { rows } = await query(`
@@ -105,9 +186,13 @@ router.put('/:id/ingredients/:iid', authMiddleware, async (req, res) => {
       }
       
       const material = materialCheck.rows[0];
-      const finalUnitCost = unit_cost || material.unit_cost || 0;
-      const finalConversion = conversion_factor || 1;
-      const finalTotalCost = Number(quantity) * Number(finalConversion) * Number(finalUnitCost);
+      const finalUnitCost = unit_cost == null ? Number(material.unit_cost || 0) : Number(unit_cost);
+      const finalConversion = conversion_factor == null ? 1 : Number(conversion_factor);
+      if (!Number.isFinite(finalConversion) || finalConversion <= 0 ||
+          !Number.isFinite(finalUnitCost) || finalUnitCost < 0) {
+        return res.status(400).json({ error: 'El costo y el factor de conversión deben ser válidos' });
+      }
+      const finalTotalCost = Number(quantity) / finalConversion * finalUnitCost;
       const finalUnit = unit || material.unit || 'unidad';
       
       const { rows } = await query(`
@@ -122,12 +207,14 @@ router.put('/:id/ingredients/:iid', authMiddleware, async (req, res) => {
     }
     
     // Solo actualizar cantidad, unidad y factor de conversión
-    const finalConversion = conversion_factor || 1;
-    const finalTotalCost = Number(quantity) * Number(finalConversion) * Number(ingredientForm.unit_cost || 0);
+    const finalConversion = conversion_factor == null ? 1 : Number(conversion_factor);
+    if (!Number.isFinite(finalConversion) || finalConversion <= 0) {
+      return res.status(400).json({ error: 'El factor de conversión debe ser mayor que cero' });
+    }
     
     const { rows } = await query(`
       UPDATE "${schema}".recipe_ingredients
-      SET quantity=$1, unit=$2, conversion_factor=$3, total_cost=quantity * conversion_factor * unit_cost
+      SET quantity=$1, unit=$2, conversion_factor=$3, total_cost=$1 / $3 * unit_cost
       WHERE id=$4
       RETURNING *
     `, [quantity, unit || 'unidad', finalConversion, req.params.iid]);
@@ -300,6 +387,31 @@ async function recalcCost(schema, recipeId) {
     ), updated_at = NOW()
     WHERE id = $1
   `, [recipeId]);
+}
+
+function parseRecipePayload(body) {
+  const payload = body && typeof body === 'object' ? body : {};
+  const productId = payload.product_id;
+  const yieldQty = payload.yield_qty == null ? 1 : Number(payload.yield_qty);
+  const yieldUnit = String(payload.yield_unit || 'unidad').trim();
+
+  if (!productId) {
+    return { error: 'El producto compuesto es requerido' };
+  }
+  if (!Number.isFinite(yieldQty) || yieldQty <= 0) {
+    return { error: 'La producción base debe ser mayor que cero' };
+  }
+  if (!yieldUnit || yieldUnit.length > 50) {
+    return { error: 'La unidad producida debe tener entre 1 y 50 caracteres' };
+  }
+
+  const description = payload.description == null
+    ? null
+    : String(payload.description).trim() || null;
+
+  return {
+    value: { productId, description, yieldQty, yieldUnit },
+  };
 }
 
 // routes/recipes.js - Agregar endpoints para sub-recetas

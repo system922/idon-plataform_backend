@@ -82,8 +82,8 @@ router.post('/businesses/:businessId/subscribe', async (req, res, next) => {
         INSERT INTO public.subscription_line_items
           (subscription_id, module_id, quantity, unit_price, total_price)
         SELECT $1, bm.module_id, 1,
-          CASE WHEN $2 = 'monthly' THEN m.price_monthly ELSE m.price_annual END,
-          CASE WHEN $2 = 'monthly' THEN m.price_monthly ELSE m.price_annual END
+          CASE WHEN $2::TEXT = 'monthly' THEN m.price_monthly ELSE m.price_annual END,
+          CASE WHEN $2::TEXT = 'monthly' THEN m.price_monthly ELSE m.price_annual END
         FROM public.business_modules bm
         JOIN public.modules m ON bm.module_id = m.id
         WHERE bm.business_id = $3 AND bm.is_active = TRUE

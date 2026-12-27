@@ -1,9 +1,98 @@
 // routes/employeesRoutes.js
 import express from 'express';
-import { query } from '../config/database.js';
+import { getClient, query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
+import { resolveBranchScope } from '../utils/branchScope.js';
+import { appendEmployeeBranchCondition } from '../utils/employeeBranchScope.js';
+import { listActiveBusinessBranches } from '../utils/businessBranches.js';
 
 const router = express.Router();
+const branchIdPattern = /^[1-9]\d*$/;
+const employeeActionByMethod = {
+  GET: 'read',
+  HEAD: 'read',
+  POST: 'create',
+  PUT: 'update',
+  PATCH: 'update',
+  DELETE: 'delete',
+};
+router.use((req, res, next) => {
+  const action = employeeActionByMethod[req.method];
+  if (!action) return next();
+  return requireFeatureAction('employees.manage', action)(req, res, next);
+});
+
+async function getEmployeeScope(schema, req) {
+  return resolveBranchScope(
+    schema,
+    req.user,
+    req.query.branch_id ?? req.query.branchId
+  );
+}
+
+function appendEmployeeScope(schema, scope, params, alias = 'e') {
+  const condition = appendEmployeeBranchCondition(schema, alias, scope, params);
+  return condition ? `(${condition})` : null;
+}
+
+async function validateBranchIds(schema, branchIds) {
+  if (!Array.isArray(branchIds)) {
+    return { error: { status: 400, message: 'branch_ids debe ser una lista de sucursales.' } };
+  }
+  const normalized = [];
+  for (const value of branchIds) {
+    const id = typeof value === 'number' ? value : (branchIdPattern.test(String(value)) ? Number(value) : NaN);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return { error: { status: 400, message: 'Una de las sucursales seleccionadas no es válida.' } };
+    }
+    if (!normalized.includes(id)) normalized.push(id);
+  }
+
+  if (normalized.length) {
+    const { rows } = await query(
+      `SELECT id FROM "${schema}".branches
+       WHERE active = TRUE AND id = ANY($1::integer[])`,
+      [normalized]
+    );
+    if (rows.length !== normalized.length) {
+      return { error: { status: 404, message: 'Una de las sucursales seleccionadas no existe o está inactiva.' } };
+    }
+  }
+  return { branchIds: normalized };
+}
+
+async function replaceEmployeeBranches(db, schema, employeeId, branchIds) {
+  await db.query(
+    `DELETE FROM "${schema}".employee_branch_assignments WHERE employee_id = $1`,
+    [employeeId]
+  );
+  if (branchIds.length) {
+    await db.query(
+      `INSERT INTO "${schema}".employee_branch_assignments (employee_id, branch_id)
+       SELECT $1, UNNEST($2::integer[])
+       ON CONFLICT (employee_id, branch_id) DO NOTHING`,
+      [employeeId, branchIds]
+    );
+  }
+}
+
+async function getEmployeeWithBranches(schema, employeeId) {
+  const result = await query(
+    `SELECT e.*,
+            COALESCE(ARRAY(
+              SELECT eba.branch_id
+              FROM "${schema}".employee_branch_assignments eba
+              WHERE eba.employee_id = e.id
+              ORDER BY eba.branch_id
+            ), ARRAY[]::integer[]) AS branch_ids
+     FROM "${schema}".employees e
+     WHERE e.id = $1
+     LIMIT 1`,
+    [employeeId]
+  );
+  return result.rows[0];
+}
 
 // ── Validar cédula ecuatoriana ──────────────────────────────────────────
 const validarCedula = (cedula) => {
@@ -33,6 +122,21 @@ const validarEmail = (email) => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 };
 
+/* ─── GET /api/employees/branches ───────────────────────────────────────── */
+router.get('/branches', async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) {
+      return res.status(400).json({ error: 'Business context required' });
+    }
+
+    res.json(await listActiveBusinessBranches(schema));
+  } catch (err) {
+    console.error('Error loading employee branch options:', err);
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
 /* ─── GET /api/employees ─────────────────────────────────────────────────── */
 router.get('/', async (req, res) => {
   try {
@@ -42,28 +146,39 @@ router.get('/', async (req, res) => {
     }
 
     const { status } = req.query;
-    let whereClause = '';
-    let params = [];
+    const scope = await getEmployeeScope(schema, req);
+    const conditions = [];
+    const params = [];
 
     if (status) {
-      whereClause = 'WHERE status = $1';
       params.push(status);
+      conditions.push(`e.status = $${params.length}`);
+    }
+    const branchCondition = appendEmployeeScope(schema, scope, params);
+    if (branchCondition) {
+      conditions.push(branchCondition);
     }
 
     const q = `
-      SELECT 
-        id, user_id, full_name, email, phone, position, department, 
-        document_number, salary, hired_at, status, created_at, updated_at,
-        COALESCE(payment_type, 'hourly') as payment_type  -- ← NUEVO CAMPO
-      FROM "${schema}".employees
-      ${whereClause}
-      ORDER BY created_at DESC
+      SELECT
+        e.id, e.user_id, e.full_name, e.email, e.phone, e.position, e.department,
+        e.document_number, e.salary, e.hired_at, e.status, e.created_at, e.updated_at,
+        COALESCE(e.payment_type, 'hourly') as payment_type,
+        COALESCE(ARRAY(
+          SELECT eba.branch_id
+          FROM "${schema}".employee_branch_assignments eba
+          WHERE eba.employee_id = e.id
+          ORDER BY eba.branch_id
+        ), ARRAY[]::integer[]) AS branch_ids
+      FROM "${schema}".employees e
+      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY e.created_at DESC
     `;
     const result = await query(q, params);
     res.json(result.rows);
   } catch (err) {
     console.error('Error in GET /:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -82,31 +197,31 @@ router.get('/check-exists', async (req, res) => {
       return res.status(400).json({ error: 'document_number or email is required' });
     }
 
-    let conditions = [];
-    let params = [];
-    let paramIndex = 1;
+    const conditions = [];
+    const params = [];
 
     if (document_number) {
-      conditions.push(`document_number = $${paramIndex}`);
       params.push(document_number);
-      paramIndex++;
+      conditions.push(`e.document_number = $${params.length}`);
     }
 
     if (email) {
-      conditions.push(`email = $${paramIndex}`);
       params.push(email);
-      paramIndex++;
+      conditions.push(`e.email = $${params.length}`);
     }
 
     if (exclude_id) {
-      conditions.push(`id != $${paramIndex}`);
       params.push(exclude_id);
-      paramIndex++;
+      conditions.push(`e.id != $${params.length}`);
     }
 
+    const scope = await getEmployeeScope(schema, req);
+    const branchCondition = appendEmployeeScope(schema, scope, params);
+    if (branchCondition) conditions.push(branchCondition);
+
     const q = `
-      SELECT id, full_name, document_number, email 
-      FROM "${schema}".employees 
+      SELECT e.id, e.full_name, e.document_number, e.email
+      FROM "${schema}".employees e
       WHERE ${conditions.join(' AND ')}
       LIMIT 1
     `;
@@ -126,7 +241,7 @@ router.get('/check-exists', async (req, res) => {
     }
   } catch (err) {
     console.error('Error in check-exists:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -144,14 +259,24 @@ router.get('/by-document', async (req, res) => {
       return res.status(400).json({ error: 'document_number is required' });
     }
 
+    const scope = await getEmployeeScope(schema, req);
+    const params = [document_number];
+    const branchCondition = appendEmployeeScope(schema, scope, params);
     const q = `
-      SELECT id, full_name, email, phone, position, department, document_number, salary, hired_at, status
-      FROM "${schema}".employees 
-      WHERE document_number = $1
+      SELECT e.*,
+             COALESCE(ARRAY(
+               SELECT eba.branch_id
+               FROM "${schema}".employee_branch_assignments eba
+               WHERE eba.employee_id = e.id
+               ORDER BY eba.branch_id
+             ), ARRAY[]::integer[]) AS branch_ids
+      FROM "${schema}".employees e
+      WHERE e.document_number = $1
+        ${branchCondition ? `AND ${branchCondition}` : ''}
       LIMIT 1
     `;
     
-    const result = await query(q, [document_number]);
+    const result = await query(q, params);
     
     if (result.rows.length > 0) {
       res.json(result.rows[0]);
@@ -160,7 +285,7 @@ router.get('/by-document', async (req, res) => {
     }
   } catch (err) {
     console.error('Error in by-document:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -174,8 +299,22 @@ router.get('/:id', async (req, res) => {
     }
 
     const { id } = req.params;
-    const q = `SELECT * FROM "${schema}".employees WHERE id = $1 LIMIT 1`;
-    const result = await query(q, [id]);
+    const scope = await getEmployeeScope(schema, req);
+    const params = [id];
+    const branchCondition = appendEmployeeScope(schema, scope, params);
+    const q = `
+      SELECT e.*,
+             COALESCE(ARRAY(
+               SELECT eba.branch_id
+               FROM "${schema}".employee_branch_assignments eba
+               WHERE eba.employee_id = e.id
+               ORDER BY eba.branch_id
+             ), ARRAY[]::integer[]) AS branch_ids
+      FROM "${schema}".employees e
+      WHERE e.id = $1
+        ${branchCondition ? `AND ${branchCondition}` : ''}
+      LIMIT 1`;
+    const result = await query(q, params);
     
     if (!result.rows[0]) {
       return res.status(404).json({ error: 'Employee not found' });
@@ -184,7 +323,7 @@ router.get('/:id', async (req, res) => {
     res.json(result.rows[0]);
   } catch (err) {
     console.error('Error in GET /:id:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -207,8 +346,14 @@ router.post('/', async (req, res) => {
       salary,
       hired_at,
       status,
-      payment_type  // ← NUEVO CAMPO
+      payment_type,
+      branch_ids
     } = req.body;
+
+    const branchValidation = await validateBranchIds(schema, branch_ids ?? []);
+    if (branchValidation.error) {
+      return res.status(branchValidation.error.status).json({ error: branchValidation.error.message });
+    }
 
     // ── Validar campos obligatorios ──────────────────────────────────────
     if (!full_name || !full_name.trim()) {
@@ -313,8 +458,20 @@ router.post('/', async (req, res) => {
       finalPaymentType  // ← NUEVO PARÁMETRO
     ];
     
-    const result = await query(q, params);
-    res.status(201).json(result.rows[0]);
+    const client = await getClient();
+    let result;
+    try {
+      await client.query('BEGIN');
+      result = await client.query(q, params);
+      await replaceEmployeeBranches(client, schema, result.rows[0].id, branchValidation.branchIds);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    res.status(201).json(await getEmployeeWithBranches(schema, result.rows[0].id));
     
   } catch (err) {
     console.error('Error in POST /:', err);
@@ -336,7 +493,7 @@ router.post('/', async (req, res) => {
       }
     }
     
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -360,8 +517,17 @@ router.put('/:id', async (req, res) => {
       salary,
       hired_at,
       status,
-      payment_type  // ← NUEVO CAMPO
+      payment_type,
+      branch_ids
     } = req.body;
+    const hasBranchIds = Object.prototype.hasOwnProperty.call(req.body, 'branch_ids');
+    let branchValidation = null;
+    if (hasBranchIds) {
+      branchValidation = await validateBranchIds(schema, branch_ids);
+      if (branchValidation.error) {
+        return res.status(branchValidation.error.status).json({ error: branchValidation.error.message });
+      }
+    }
 
     // ── Validar email si se proporciona ──────────────────────────────────
     if (email && !validarEmail(email)) {
@@ -424,9 +590,13 @@ router.put('/:id', async (req, res) => {
     }
 
     // ── Verificar que el empleado existe ──────────────────────────────────
+    const employeeScope = await getEmployeeScope(schema, req);
+    const employeeParams = [id];
+    const employeeCondition = appendEmployeeScope(schema, employeeScope, employeeParams);
     const checkExists = await query(
-      `SELECT id FROM "${schema}".employees WHERE id = $1`,
-      [id]
+      `SELECT e.id FROM "${schema}".employees e WHERE e.id = $1
+       ${employeeCondition ? `AND ${employeeCondition}` : ''}`,
+      employeeParams
     );
     if (checkExists.rows.length === 0) {
       return res.status(404).json({ error: 'Employee not found' });
@@ -465,8 +635,22 @@ router.put('/:id', async (req, res) => {
       id
     ];
     
-    const result = await query(q, params);
-    res.json(result.rows[0]);
+    const client = await getClient();
+    let result;
+    try {
+      await client.query('BEGIN');
+      result = await client.query(q, params);
+      if (hasBranchIds) {
+        await replaceEmployeeBranches(client, schema, id, branchValidation.branchIds);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    res.json(await getEmployeeWithBranches(schema, result.rows[0].id));
     
   } catch (err) {
     console.error('Error in PUT /:id:', err);
@@ -488,7 +672,7 @@ router.put('/:id', async (req, res) => {
       }
     }
     
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -503,8 +687,12 @@ router.delete('/:id', async (req, res) => {
     const { id } = req.params;
 
     // ── Verificar que el empleado existe ──────────────────────────────────
-    const checkQ = `SELECT id, full_name FROM "${schema}".employees WHERE id = $1`;
-    const checkResult = await query(checkQ, [id]);
+    const employeeScope = await getEmployeeScope(schema, req);
+    const employeeParams = [id];
+    const employeeCondition = appendEmployeeScope(schema, employeeScope, employeeParams);
+    const checkQ = `SELECT e.id, e.full_name FROM "${schema}".employees e WHERE e.id = $1
+      ${employeeCondition ? `AND ${employeeCondition}` : ''}`;
+    const checkResult = await query(checkQ, employeeParams);
     
     if (checkResult.rows.length === 0) {
       return res.status(404).json({ 
@@ -573,7 +761,7 @@ router.delete('/:id', async (req, res) => {
       });
     }
     
-    res.status(500).json({ 
+    res.status(err.status || 500).json({
       error: 'Error al eliminar el colaborador',
       details: err.message,
       code: 'SERVER_ERROR'

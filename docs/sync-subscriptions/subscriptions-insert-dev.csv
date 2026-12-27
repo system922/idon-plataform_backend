@@ -1,0 +1,8 @@
+schema_name,business_name,business_id_prod,business_id_dev,subscription_id_prod,subscription_id_dev,status,billing_period,inserted,line_items_expected,result
+tenant_caelum_coffee,CAELUM COFFEE,fb7a905b-1d4c-4871-9065-d3d5a147b929,fb7a905b-1d4c-4871-9065-d3d5a147b929,9630fadb-83db-43c1-a559-19ed7c76ab47,9630fadb-83db-43c1-a559-19ed7c76ab47,active,monthly,true,0,inserted
+tenant_comidas_rapidas,DEMO IDON V1,ea009d6b-6201-4852-beff-77daeaae0c43,ea009d6b-6201-4852-beff-77daeaae0c43,6e82b21f-55c8-483e-94f7-1ce0fb09cd9e,6e82b21f-55c8-483e-94f7-1ce0fb09cd9e,active,monthly,true,11,inserted
+tenant_odonto_smart,ODONTO SMART,5309650d-f79f-4d63-a588-32f5a0752b97,5309650d-f79f-4d63-a588-32f5a0752b97,faacd8c7-8127-48fa-93d6-cd7fe5ddfce8,faacd8c7-8127-48fa-93d6-cd7fe5ddfce8,suspended,monthly,true,4,inserted
+tenant_pruebas,PRUEBAS,d2c7486f-bd94-4f81-9e50-a7fc1e659acc,d2c7486f-bd94-4f81-9e50-a7fc1e659acc,b4a20035-fd29-42f1-8a88-18aee001756e,b4a20035-fd29-42f1-8a88-18aee001756e,active,monthly,true,10,inserted
+tenant_ranchobravo_s_a_s,RANCHOBRAVO S.A.S.,be5f6f90-9d3b-4265-babc-40553eb1adc7,be5f6f90-9d3b-4265-babc-40553eb1adc7,b862d17e-eb54-4931-a6e3-e4dfdcc4b776,b862d17e-eb54-4931-a6e3-e4dfdcc4b776,active,monthly,true,10,inserted
+tenant_restaurante_de_asados_mileika_2,RESTAURANTE DE ASADOS MILEIKA 2,538b5c6e-a149-41cc-b130-3a2c57e7f0b1,538b5c6e-a149-41cc-b130-3a2c57e7f0b1,54117da2-a61c-4cee-84a7-5878cb0f0c50,54117da2-a61c-4cee-84a7-5878cb0f0c50,suspended,monthly,true,5,inserted
+tenant_system_design,SYSTEM DESIGN,7d90b4fc-baf0-4af0-8633-886cdcfabb3b,7d90b4fc-baf0-4af0-8633-886cdcfabb3b,5084affe-56c2-45e5-90dc-da28536be03e,5084affe-56c2-45e5-90dc-da28536be03e,active,monthly,true,7,inserted

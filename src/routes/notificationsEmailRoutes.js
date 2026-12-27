@@ -3,8 +3,14 @@ import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { sendCampaign, sendGenericEmail } from '../services/crmEmailService.js';
+import { consumeEmailQuota } from '../utils/rateLimit.js';
+import { requireNotificationFeature } from '../middleware/requireNotificationFeature.js';
 
 const router = express.Router();
+router.use(requireNotificationFeature('notifications.email'));
+const CAMPAIGN_BURST_LIMIT = 1;
+const CAMPAIGN_BURST_WINDOW_SECONDS = 60;
+const CAMPAIGN_DAILY_LIMIT = 10;
 
 async function ensureTables(schema) {
   await query(`
@@ -160,6 +166,24 @@ router.get('/email/logs', authMiddleware, async (req, res) => {
 router.post('/email/send', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
+    const tenantId = req.businessId;
+    const userId = req.user?.userId || req.user?.id;
+    const quota = await consumeEmailQuota({
+      type: 'campaign',
+      tenantId,
+      userId,
+      burstLimit: CAMPAIGN_BURST_LIMIT,
+      burstWindowSeconds: CAMPAIGN_BURST_WINDOW_SECONDS,
+      dailyLimit: CAMPAIGN_DAILY_LIMIT,
+    });
+    if (!quota.allowed) {
+      res.set('Retry-After', String(quota.retryAfterSeconds));
+      return res.status(429).json({
+        success: false,
+        error: 'Demasiados envíos de correo. Intenta nuevamente más tarde.',
+      });
+    }
+
     await ensureTables(schema);
     const { to, recipients, subject, html, invoice_id } = req.body;
 

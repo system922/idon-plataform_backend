@@ -4,8 +4,22 @@ import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { sendCampaign } from '../services/crmEmailService.js';
+import {
+  acquireLock,
+  consumeEmailQuota,
+  releaseLock,
+} from '../utils/rateLimit.js';
+import {
+  getNotificationCapabilities,
+  getNotificationRoleCapabilities,
+} from '../services/inboxAccessService.js';
+import { requireNotificationFeature } from '../middleware/requireNotificationFeature.js';
 
 const router = express.Router();
+const SCHEDULED_BURST_LIMIT = 5;
+const SCHEDULED_BURST_WINDOW_SECONDS = 10 * 60;
+const SCHEDULED_DAILY_LIMIT = 50;
+const NOTIFICATION_LOCK_TTL_SECONDS = 120;
 
 async function sendPushNotification(schema, title, message) {
   const subscriptions = await query(`SELECT endpoint, p256dh, auth FROM "${schema}".push_subscriptions`);
@@ -36,9 +50,16 @@ async function processPending(schema) {
   `, [now]);
   for (const n of pendings.rows) {
     try {
+      const { rows: businessRows } = await query(
+        `SELECT id::TEXT AS id FROM public.businesses WHERE schema_name = $1::TEXT LIMIT 1`,
+        [schema]
+      );
+      const capabilities = await getNotificationCapabilities(businessRows[0]?.id);
       if (n.type === 'push') {
+        if (!capabilities.push) throw new Error('Push notifications feature is disabled');
         await sendPushNotification(schema, n.title, n.message);
       } else if (n.type === 'email') {
+        if (!capabilities.email) throw new Error('Email notifications feature is disabled');
         // Enviar a todos los clientes con email (similar a campaña)
         const customers = await query(`SELECT email FROM "${schema}".customers WHERE email IS NOT NULL AND email != ''`);
         const emails = customers.rows.map(c => c.email);
@@ -72,12 +93,44 @@ async function processPending(schema) {
 
 const jobs = new Map();
 
-async function scheduleNotification(schema, notification) {
+async function requireScheduledEditAccess(req, res, next) {
+  try {
+    const schemaName = await getSchemaName(req);
+    const access = await getNotificationRoleCapabilities({
+      businessId: req.businessId,
+      schemaName,
+      userId: req.user.userId,
+    });
+    if (access.canEdit?.scheduled !== true) {
+      return res.status(403).json({
+        code: 'NOTIFICATION_CONFIGURATION_FORBIDDEN',
+        error: 'No tienes permiso para gestionar notificaciones programadas',
+      });
+    }
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function scheduleNotification(schema, businessId, notification) {
   const { id, title, message, type, schedule_at } = notification;
   const date = new Date(schedule_at);
   if (date <= new Date()) return;
   const job = schedule.scheduleJob(date, async () => {
+    let lock;
     try {
+      const capabilities = await getNotificationCapabilities(businessId);
+      const channelEnabled = type === 'push'
+        ? capabilities.push
+        : type === 'email' && capabilities.email;
+      if (!capabilities.scheduled || !channelEnabled) return;
+      lock = await acquireLock(
+        `lock:tenant:${businessId}:scheduled-notification:${notification.id}`,
+        NOTIFICATION_LOCK_TTL_SECONDS
+      );
+      if (!lock.acquired) return;
+
       if (type === 'push') {
         await sendPushNotification(schema, title, message);
       } else if (type === 'email') {
@@ -93,6 +146,12 @@ async function scheduleNotification(schema, notification) {
     } catch (err) {
       await query(`UPDATE "${schema}".scheduled_notifications SET status = 'failed', error = $2 WHERE id = $1`, [id, err.message]);
     } finally {
+      if (lock?.acquired && lock.redisAvailable) {
+        await releaseLock(
+          `lock:tenant:${businessId}:scheduled-notification:${notification.id}`,
+          lock.ownerId
+        );
+      }
       jobs.delete(id);
     }
   });
@@ -101,9 +160,35 @@ async function scheduleNotification(schema, notification) {
 
 // CRUD endpoints
 
+router.get('/scheduled/access', authMiddleware, async (req, res) => {
+  try {
+    const schemaName = await getSchemaName(req);
+    const access = await getNotificationRoleCapabilities({
+      businessId: req.businessId,
+      schemaName,
+      userId: req.user.userId,
+    });
+    return res.json({
+      scheduled: access.scheduled,
+      channels: {
+        push: access.push,
+        email: access.email,
+      },
+      canConfigure: access.canConfigure,
+      canEdit: access.canEdit,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 // Obtener todas las notificaciones programadas
 router.get('/scheduled', authMiddleware, async (req, res) => {
   try {
+    const capabilities = await getNotificationCapabilities(req.businessId);
+    if (!capabilities.scheduled) {
+      return res.json([]);
+    }
     const schema = await getSchemaName(req);
     const result = await query(`
       SELECT id, title, message, type, schedule_at, sent_at, status, error, created_at
@@ -117,13 +202,38 @@ router.get('/scheduled', authMiddleware, async (req, res) => {
 });
 
 // Crear nueva notificación programada
-router.post('/scheduled', authMiddleware, async (req, res) => {
+router.post('/scheduled', authMiddleware, requireNotificationFeature('notifications.scheduled'), requireScheduledEditAccess, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
+    const tenantId = req.businessId;
+    const userId = req.user?.userId || req.user?.id;
     const { title, message, type, schedule_at } = req.body;
     if (!title || !message || !type || !schedule_at) {
       return res.status(400).json({ error: 'Todos los campos son requeridos' });
     }
+    const requiredChannel = type === 'email' ? 'email' : type === 'push' ? 'push' : null;
+    const capabilities = await getNotificationCapabilities(tenantId);
+    if (!requiredChannel || !capabilities[requiredChannel]) {
+      return res.status(403).json({
+        code: 'FEATURE_NOT_ENABLED',
+        error: 'El canal solicitado no está habilitado para este negocio',
+      });
+    }
+    const quota = await consumeEmailQuota({
+      type: `scheduled-${type}`,
+      tenantId,
+      userId,
+      burstLimit: SCHEDULED_BURST_LIMIT,
+      burstWindowSeconds: SCHEDULED_BURST_WINDOW_SECONDS,
+      dailyLimit: SCHEDULED_DAILY_LIMIT,
+    });
+    if (!quota.allowed) {
+      res.set('Retry-After', String(quota.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Demasiadas notificaciones programadas. Intenta nuevamente más tarde.',
+      });
+    }
+
     const result = await query(`
       INSERT INTO "${schema}".scheduled_notifications (title, message, type, schedule_at, created_by)
       VALUES ($1, $2, $3, $4, $5)
@@ -131,7 +241,7 @@ router.post('/scheduled', authMiddleware, async (req, res) => {
     `, [title, message, type, schedule_at, req.user.id]);
     const newNotif = result.rows[0];
     // Programar el job
-    await scheduleNotification(schema, newNotif);
+    await scheduleNotification(schema, tenantId, newNotif);
     res.status(201).json(newNotif);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -139,11 +249,19 @@ router.post('/scheduled', authMiddleware, async (req, res) => {
 });
 
 // Actualizar notificación (solo si está pending)
-router.put('/scheduled/:id', authMiddleware, async (req, res) => {
+router.put('/scheduled/:id', authMiddleware, requireNotificationFeature('notifications.scheduled'), requireScheduledEditAccess, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { id } = req.params;
     const { title, message, type, schedule_at } = req.body;
+    const requiredChannel = type === 'email' ? 'email' : type === 'push' ? 'push' : null;
+    const capabilities = await getNotificationCapabilities(req.businessId);
+    if (!requiredChannel || !capabilities[requiredChannel]) {
+      return res.status(403).json({
+        code: 'FEATURE_NOT_ENABLED',
+        error: 'El canal solicitado no está habilitado para este negocio',
+      });
+    }
     const existing = await query(`SELECT * FROM "${schema}".scheduled_notifications WHERE id = $1`, [id]);
     if (existing.rows.length === 0) return res.status(404).json({ error: 'No encontrada' });
     if (existing.rows[0].status !== 'pending') return res.status(400).json({ error: 'Solo se pueden editar notificaciones pendientes' });
@@ -158,7 +276,7 @@ router.put('/scheduled/:id', authMiddleware, async (req, res) => {
       jobs.delete(id);
     }
     const updated = { ...existing.rows[0], title, message, type, schedule_at };
-    await scheduleNotification(schema, updated);
+    await scheduleNotification(schema, req.businessId, updated);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -166,7 +284,7 @@ router.put('/scheduled/:id', authMiddleware, async (req, res) => {
 });
 
 // Cancelar (eliminar) notificación programada
-router.delete('/scheduled/:id', authMiddleware, async (req, res) => {
+router.delete('/scheduled/:id', authMiddleware, requireNotificationFeature('notifications.scheduled'), requireScheduledEditAccess, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { id } = req.params;

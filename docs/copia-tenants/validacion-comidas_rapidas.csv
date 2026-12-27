@@ -1,0 +1,5 @@
+tenant,base_tables_production,base_tables_development,base_tables_match,critical_table,rows_production,rows_development,rows_match
+tenant_comidas_rapidas,61,61,true,pos_orders,116,116,true
+tenant_comidas_rapidas,61,61,true,products,9,9,true
+tenant_comidas_rapidas,61,61,true,customers,7,7,true
+tenant_comidas_rapidas,61,61,true,einvoices,99,99,true

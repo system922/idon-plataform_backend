@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,billing_history,true,true,id
+development,billing_history,true,true,id

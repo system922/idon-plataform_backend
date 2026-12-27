@@ -1,0 +1,23 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,modules,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,modules,code,varchar,character varying,NO,,NO,,NEVER
+production,modules,name,varchar,character varying,NO,,NO,,NEVER
+production,modules,description,text,text,YES,,NO,,NEVER
+production,modules,price_monthly,numeric,numeric,YES,0,NO,,NEVER
+production,modules,price_annual,numeric,numeric,YES,0,NO,,NEVER
+production,modules,is_active,bool,boolean,YES,true,NO,,NEVER
+production,modules,icon,varchar,character varying,YES,,NO,,NEVER
+production,modules,sort_order,int4,integer,YES,0,NO,,NEVER
+production,modules,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,modules,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,modules,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,modules,code,varchar,character varying,NO,,NO,,NEVER
+development,modules,name,varchar,character varying,NO,,NO,,NEVER
+development,modules,description,text,text,YES,,NO,,NEVER
+development,modules,price_monthly,numeric,numeric,YES,0,NO,,NEVER
+development,modules,price_annual,numeric,numeric,YES,0,NO,,NEVER
+development,modules,is_active,bool,boolean,YES,true,NO,,NEVER
+development,modules,icon,varchar,character varying,YES,,NO,,NEVER
+development,modules,sort_order,int4,integer,YES,0,NO,,NEVER
+development,modules,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,modules,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

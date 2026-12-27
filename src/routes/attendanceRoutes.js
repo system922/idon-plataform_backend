@@ -2,8 +2,22 @@ import express from 'express';
 import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
 
 const router = express.Router();
+router.use((req, res, next) => {
+  const action = req.method === 'GET' || req.method === 'HEAD'
+    ? 'read'
+    : req.method === 'POST'
+      ? 'create'
+      : req.method === 'PUT' || req.method === 'PATCH'
+        ? 'update'
+        : req.method === 'DELETE'
+          ? 'delete'
+          : null;
+  if (!action) return next();
+  return requireFeatureAction('employees.attendance', action)(req, res, next);
+});
 
 /* =========================
    GET ATTENDANCE (HOY)

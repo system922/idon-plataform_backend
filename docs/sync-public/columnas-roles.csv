@@ -1,0 +1,17 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,roles,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,roles,code,varchar,character varying,NO,,NO,,NEVER
+production,roles,name,varchar,character varying,NO,,NO,,NEVER
+production,roles,description,text,text,YES,,NO,,NEVER
+production,roles,is_system,bool,boolean,YES,false,NO,,NEVER
+production,roles,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,roles,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,roles,permissions,jsonb,jsonb,YES,'[]'::jsonb,NO,,NEVER
+development,roles,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,roles,code,varchar,character varying,NO,,NO,,NEVER
+development,roles,name,varchar,character varying,NO,,NO,,NEVER
+development,roles,description,text,text,YES,,NO,,NEVER
+development,roles,is_system,bool,boolean,YES,false,NO,,NEVER
+development,roles,permissions,jsonb,jsonb,YES,'[]'::jsonb,NO,,NEVER
+development,roles,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,roles,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

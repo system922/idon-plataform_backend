@@ -1,0 +1,4 @@
+tenant,version,module,description,applied_at
+tenant_ranchobravo_s_a_s,core_00001-add-pos-order-inventory-processed-at,core,00001-add-pos-order-inventory-processed-at.sql,2026-12-01T19:06:14.709Z
+tenant_ranchobravo_s_a_s,core_00002-create-receivable-payments,core,00002-create-receivable-payments.sql,2026-12-03T04:38:19.301Z
+tenant_ranchobravo_s_a_s,einvoicing_00001-add-p12-base64,einvoicing,00001-add-p12-base64.sql,2026-11-27T18:47:11.386Z

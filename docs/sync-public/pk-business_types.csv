@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,business_types,true,true,id
+production,business_types,false,true,code
+development,business_types,true,true,id
+development,business_types,false,true,code

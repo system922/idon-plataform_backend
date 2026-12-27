@@ -1,0 +1,5 @@
+tenant,base_tables_production,base_tables_development,base_tables_match,critical_table,rows_production,rows_development,rows_match
+tenant_ranchobravo_s_a_s,62,62,true,pos_orders,0,0,true
+tenant_ranchobravo_s_a_s,62,62,true,products,19,19,true
+tenant_ranchobravo_s_a_s,62,62,true,customers,0,0,true
+tenant_ranchobravo_s_a_s,62,62,true,einvoices,0,0,true

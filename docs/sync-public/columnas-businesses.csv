@@ -1,0 +1,23 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,businesses,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,businesses,slug,varchar,character varying,NO,,NO,,NEVER
+production,businesses,name,varchar,character varying,NO,,NO,,NEVER
+production,businesses,business_type_id,uuid,uuid,NO,,NO,,NEVER
+production,businesses,schema_name,varchar,character varying,YES,,NO,,NEVER
+production,businesses,is_active,bool,boolean,YES,true,NO,,NEVER
+production,businesses,is_verified,bool,boolean,YES,false,NO,,NEVER
+production,businesses,admin_notes,text,text,YES,,NO,,NEVER
+production,businesses,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,businesses,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,businesses,provisioned_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,businesses,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,businesses,slug,varchar,character varying,NO,,NO,,NEVER
+development,businesses,name,varchar,character varying,NO,,NO,,NEVER
+development,businesses,business_type_id,uuid,uuid,NO,,NO,,NEVER
+development,businesses,schema_name,varchar,character varying,YES,,NO,,NEVER
+development,businesses,is_active,bool,boolean,YES,true,NO,,NEVER
+development,businesses,is_verified,bool,boolean,YES,false,NO,,NEVER
+development,businesses,admin_notes,text,text,YES,,NO,,NEVER
+development,businesses,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,businesses,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,businesses,provisioned_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER

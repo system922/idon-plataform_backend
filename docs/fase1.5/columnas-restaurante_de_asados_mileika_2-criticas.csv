@@ -1,0 +1,93 @@
+﻿"table_schema","table_name","ordinal_position","column_name","data_type","udt_name","is_nullable","column_default","is_identity","is_generated","character_maximum_length","numeric_precision","numeric_scale"
+"tenant_restaurante_de_asados_mileika_2","customers","1","id","uuid","uuid","NO","gen_random_uuid()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","customers","2","name","character varying","varchar","NO",,"NO","NEVER","255",,
+"tenant_restaurante_de_asados_mileika_2","customers","3","email","character varying","varchar","YES",,"NO","NEVER","255",,
+"tenant_restaurante_de_asados_mileika_2","customers","4","phone","character varying","varchar","YES",,"NO","NEVER","20",,
+"tenant_restaurante_de_asados_mileika_2","customers","5","document_type","character varying","varchar","YES","'cedula'::character varying","NO","NEVER","20",,
+"tenant_restaurante_de_asados_mileika_2","customers","6","document_number","character varying","varchar","YES",,"NO","NEVER","50",,
+"tenant_restaurante_de_asados_mileika_2","customers","7","address","text","text","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","customers","8","notes","text","text","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","customers","9","is_active","boolean","bool","YES","true","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","customers","10","created_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","customers","11","updated_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","1","id","uuid","uuid","NO","gen_random_uuid()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","2","order_id","uuid","uuid","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","3","invoice_number","character varying","varchar","YES",,"NO","NEVER","20",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","4","access_key","character varying","varchar","YES",,"NO","NEVER","49",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","5","auth_number","character varying","varchar","YES",,"NO","NEVER","49",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","6","customer_id","uuid","uuid","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","7","customer_name","character varying","varchar","YES",,"NO","NEVER","300",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","8","customer_ruc","character varying","varchar","YES",,"NO","NEVER","20",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","9","customer_email","character varying","varchar","YES",,"NO","NEVER","200",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","10","customer_phone","character varying","varchar","YES",,"NO","NEVER","20",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","11","subtotal","numeric","numeric","YES","0","NO","NEVER",,"10","2"
+"tenant_restaurante_de_asados_mileika_2","einvoices","12","iva_amount","numeric","numeric","YES","0","NO","NEVER",,"10","2"
+"tenant_restaurante_de_asados_mileika_2","einvoices","13","total","numeric","numeric","YES","0","NO","NEVER",,"10","2"
+"tenant_restaurante_de_asados_mileika_2","einvoices","14","discount_amount","numeric","numeric","YES","0","NO","NEVER",,"10","2"
+"tenant_restaurante_de_asados_mileika_2","einvoices","15","items","jsonb","jsonb","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","16","signed_xml","text","text","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","17","status","character varying","varchar","YES","'pendiente'::character varying","NO","NEVER","30",,
+"tenant_restaurante_de_asados_mileika_2","einvoices","18","sri_message","text","text","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","19","sri_json","jsonb","jsonb","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","20","emission_date","timestamp with time zone","timestamptz","YES","now()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","21","auth_date","timestamp with time zone","timestamptz","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","22","created_at","timestamp with time zone","timestamptz","YES","now()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","23","updated_at","timestamp with time zone","timestamptz","YES","now()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","einvoices","24","credited_amount","numeric","numeric","YES","0","NO","NEVER",,"10","2"
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","1","id","uuid","uuid","NO","gen_random_uuid()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","2","order_id","uuid","uuid","NO",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","3","product_id","uuid","uuid","NO",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","4","product_name","character varying","varchar","NO","''::character varying","NO","NEVER","255",,
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","5","code","character varying","varchar","YES",,"NO","NEVER","50",,
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","6","quantity","integer","int4","NO","1","NO","NEVER",,"32","0"
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","7","unit_price","numeric","numeric","NO","0","NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","8","tax_rate","numeric","numeric","NO","0","NO","NEVER",,"10","2"
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","9","iva_amount","numeric","numeric","NO","0","NO","NEVER",,"10","2"
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","10","line_total","numeric","numeric","NO","0","NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","11","notes","text","text","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","12","paid","boolean","bool","YES","false","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_order_items","13","created_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","1","id","uuid","uuid","NO","gen_random_uuid()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","2","order_number","character varying","varchar","NO",,"NO","NEVER","20",,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","3","order_type","character varying","varchar","NO","'dine_in'::character varying","NO","NEVER","20",,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","4","status","USER-DEFINED","order_status","NO","'pending'::tenant_restaurante_de_asados_mileika_2.order_status","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","5","customer_id","uuid","uuid","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","6","customer_name","character varying","varchar","YES",,"NO","NEVER","255",,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","7","mesa_numero","integer","int4","YES",,"NO","NEVER",,"32","0"
+"tenant_restaurante_de_asados_mileika_2","pos_orders","8","subtotal","numeric","numeric","NO","0","NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","pos_orders","9","tax_rate","numeric","numeric","NO","15","NO","NEVER",,"5","2"
+"tenant_restaurante_de_asados_mileika_2","pos_orders","10","tax_amount","numeric","numeric","NO","0","NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","pos_orders","11","total","numeric","numeric","NO","0","NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","pos_orders","12","discount_id","uuid","uuid","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","13","discount_amount","numeric","numeric","YES","0","NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","pos_orders","14","notes","text","text","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","15","created_by","uuid","uuid","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","16","created_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","17","updated_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","18","printed_at","timestamp without time zone","timestamp","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_orders","19","printed","boolean","bool","NO","false","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_payments","1","id","uuid","uuid","NO","gen_random_uuid()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_payments","2","order_id","uuid","uuid","NO",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_payments","3","payment_method","character varying","varchar","NO","'cash'::character varying","NO","NEVER","50",,
+"tenant_restaurante_de_asados_mileika_2","pos_payments","4","amount","numeric","numeric","NO",,"NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","pos_payments","5","reference_number","character varying","varchar","YES",,"NO","NEVER","100",,
+"tenant_restaurante_de_asados_mileika_2","pos_payments","6","status","USER-DEFINED","payment_status","NO","'pending'::tenant_restaurante_de_asados_mileika_2.payment_status","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_payments","7","paid_at","timestamp without time zone","timestamp","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","pos_payments","8","created_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","products","1","id","uuid","uuid","NO","gen_random_uuid()","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","products","2","code","character varying","varchar","NO",,"NO","NEVER","50",,
+"tenant_restaurante_de_asados_mileika_2","products","3","name","character varying","varchar","NO",,"NO","NEVER","255",,
+"tenant_restaurante_de_asados_mileika_2","products","4","description","text","text","YES",,"NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","products","5","category_id","integer","int4","YES",,"NO","NEVER",,"32","0"
+"tenant_restaurante_de_asados_mileika_2","products","6","unit_cost","numeric","numeric","YES","0","NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","products","7","selling_price","numeric","numeric","NO",,"NO","NEVER",,"12","2"
+"tenant_restaurante_de_asados_mileika_2","products","8","tax_rate","numeric","numeric","YES","0","NO","NEVER",,"5","2"
+"tenant_restaurante_de_asados_mileika_2","products","10","is_active","boolean","bool","YES","true","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","products","11","sku","character varying","varchar","YES",,"NO","NEVER","100",,
+"tenant_restaurante_de_asados_mileika_2","products","12","barcode","character varying","varchar","YES",,"NO","NEVER","100",,
+"tenant_restaurante_de_asados_mileika_2","products","13","stock","integer","int4","YES","0","NO","NEVER",,"32","0"
+"tenant_restaurante_de_asados_mileika_2","products","14","min_stock","integer","int4","YES","0","NO","NEVER",,"32","0"
+"tenant_restaurante_de_asados_mileika_2","products","15","created_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","products","16","updated_at","timestamp without time zone","timestamp","YES","CURRENT_TIMESTAMP","NO","NEVER",,,
+"tenant_restaurante_de_asados_mileika_2","products","17","is_taxable","numeric","numeric","NO","15","NO","NEVER",,"5","2"
+"tenant_restaurante_de_asados_mileika_2","products","18","product_type","character varying","varchar","NO","'COMMERCIAL'::character varying","NO","NEVER","20",,

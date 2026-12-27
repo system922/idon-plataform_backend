@@ -1,0 +1,5 @@
+schema_name,proname,arguments,language,prosecdef,definition
+tenant_comidas_rapidas,generate_order_number,,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row
+tenant_comidas_rapidas,get_next_order_number,,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row
+tenant_comidas_rapidas,update_product_supplier_history,,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row
+tenant_comidas_rapidas,update_updated_at_column,,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row

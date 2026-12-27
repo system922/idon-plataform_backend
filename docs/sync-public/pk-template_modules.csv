@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,template_modules,true,true,id
+production,template_modules,false,true,"template_id,module_id"

@@ -1,0 +1,3 @@
+schema_name,proname,arguments,language,prosecdef
+tenant_restaurante_de_asados_mileika_2,get_next_order_number,,plpgsql,false
+tenant_restaurante_de_asados_mileika_2,update_updated_at_column,,plpgsql,false

@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,whatsapp_templates,true,true,type
+development,whatsapp_templates,true,true,type

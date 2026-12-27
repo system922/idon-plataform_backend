@@ -1,0 +1,6 @@
+schema,table,index_name,diff_status,provisioner_definition,historical_snapshot,unique,partial,notes
+tenant_system_design,pos_orders,tenant_system_design_pos_orders_branch_idx,missing_in_snapshot,"USING btree (branch_id)",absent,false,false,Index name is schema-prefixed by provisioner
+tenant_system_design,pos_orders,tenant_system_design_pos_orders_emission_point_idx,missing_in_snapshot,"USING btree (emission_point_id)",absent,false,false,Index name is schema-prefixed by provisioner
+tenant_system_design,pos_orders,tenant_system_design_pos_orders_session_id_idx,missing_in_snapshot,"USING btree (session_id)",absent,false,false,Index name is schema-prefixed by provisioner
+tenant_system_design,pos_orders,tenant_system_design_pos_orders_journey_id_idx,missing_in_snapshot,"USING btree (journey_id)",absent,false,false,Index name is schema-prefixed by provisioner
+tenant_system_design,pos_orders,tenant_system_design_pos_orders_print_recovery_idx,missing_in_snapshot,"USING btree (print_status, print_claim_expires_at, branch_id, emission_point_id)",absent,false,false,Index name is schema-prefixed by provisioner

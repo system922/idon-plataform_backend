@@ -1,0 +1,9 @@
+registro,antes,despues,resultado
+"public.users: manualusuarioprueba@gmail.com",1,0,eliminado
+"Membresias en public.business_users",1,0,"sin membresias restantes"
+"Vinculos con negocios distintos de PRUEBAS",0,0,"ninguno; el usuario solo tenia la membresia objetivo"
+"public.business_owners para el usuario",1,0,eliminado
+"public.business_registration_requests relacionadas",1,0,eliminado
+"public.refresh_tokens para el usuario",1,0,eliminado
+"tenant_pruebas.audit_logs con el usuario",3,0,"esquema objetivo eliminado"
+"Coincidencias en public.admin_users",0,0,"no se modifico public.admin_users"

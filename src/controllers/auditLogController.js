@@ -14,15 +14,50 @@ export const createAuditLog = async (req, res) => {
       record_id,
       old_values,
       new_values,
-      description,
-      user_id
+      description
     } = req.body;
-    if (!user_id || !table_name || !action)
-      return res.status(400).json({ error: 'user_id, table_name y action requeridos' });
+    const user_id = req.user?.userId;
+    if (!user_id) return res.status(401).json({ error: 'Authenticated user required' });
+    if (!table_name || !action)
+      return res.status(400).json({ error: 'table_name y action requeridos' });
+    const normalizedTable = String(table_name).trim().toLowerCase();
+    const normalizedAction = String(action).trim().toUpperCase();
+    if (
+      normalizedTable === 'security' ||
+      ['ACCESS_DENIED', 'UNAUTHORIZED_ACCESS', 'LOGIN_FAILURE', 'AUTH_LOGIN_FAILURE',
+        'AUTH_TOKEN_INVALID', 'USER_ACCESS_CHANGED', 'CASH_CLOSE_VARIANCE'].includes(normalizedAction)
+    ) {
+      return res.status(403).json({
+        code: 'SERVER_AUDIT_ONLY',
+        error: 'Los eventos de seguridad deben registrarse desde el backend',
+      });
+    }
+    if (['drawer_expense', 'income_extra', 'caja_abierta'].includes(action)) {
+      return res.status(400).json({
+        error: 'Registra los movimientos de cajón desde el flujo de caja autorizado',
+      });
+    }
+
+    let branch_id = null;
+    if (req.user?.branchId != null) {
+      const branchId = Number(req.user.branchId);
+      if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+        return res.status(403).json({ error: 'Invalid authenticated branch context' });
+      }
+      const branch = await db.query(
+        `SELECT id FROM "${schema}".branches WHERE id = $1 AND active = TRUE`,
+        [branchId]
+      );
+      if (!branch.rows.length) {
+        return res.status(403).json({ error: 'Authenticated branch is not active in this business' });
+      }
+      branch_id = branchId;
+    }
 
     // Insertar auditoría
     const log = await auditLogService.createAuditLog(schema, {
       user_id,
+      branch_id,
       table_name,
       action,
       record_id,
@@ -31,33 +66,7 @@ export const createAuditLog = async (req, res) => {
       description
     });
 
-    // --- Si es egreso por compra, guarda también en expenses ---
-    let expense = null;
-    if (
-      action === 'drawer_expense' &&
-      new_values &&
-      typeof new_values.amount === 'number'
-    ) {
-      const insertQuery = `
-        INSERT INTO "${schema}".expenses
-          (date, category, description, amount, reference, created_by)
-        VALUES
-          ($1, $2, $3, $4, $5, $6)
-        RETURNING *;
-      `;
-      const today = new Date();
-      const result = await db.query(insertQuery, [
-        today,
-        'Egreso de Caja',
-        req.body.reason || '',   // <--- SOLO el campo motivo
-        new_values.amount,
-        log.id,
-        user_id
-      ]);
-      expense = result.rows[0];
-    }
-
-    res.status(201).json({ log, expense });
+    res.status(201).json({ log, expense: null });
   } catch (e) {
     console.error('Error registrando log de auditoría/gasto:', e);
     res.status(500).json({ error: 'Error registrando log de auditoría/gasto', detail: e.message });

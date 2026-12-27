@@ -1,0 +1,15 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,whatsapp_templates,type,varchar,character varying,NO,,NO,,NEVER
+production,whatsapp_templates,label,varchar,character varying,NO,,NO,,NEVER
+production,whatsapp_templates,description,text,text,YES,,NO,,NEVER
+production,whatsapp_templates,body,text,text,NO,,NO,,NEVER
+production,whatsapp_templates,variables,_text,ARRAY,NO,'{}'::text[],NO,,NEVER
+production,whatsapp_templates,is_active,bool,boolean,NO,true,NO,,NEVER
+production,whatsapp_templates,updated_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+development,whatsapp_templates,type,varchar,character varying,NO,,NO,,NEVER
+development,whatsapp_templates,label,varchar,character varying,NO,,NO,,NEVER
+development,whatsapp_templates,description,text,text,YES,,NO,,NEVER
+development,whatsapp_templates,body,text,text,NO,,NO,,NEVER
+development,whatsapp_templates,variables,_text,ARRAY,NO,'{}'::text[],NO,,NEVER
+development,whatsapp_templates,is_active,bool,boolean,NO,true,NO,,NEVER
+development,whatsapp_templates,updated_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER

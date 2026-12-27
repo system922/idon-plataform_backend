@@ -1,0 +1,8 @@
+schema_name,business_name,subscription_status_prod,subscription_status_dev,subscription_present,line_items_prod,line_items_dev,line_items_complete,validacion
+tenant_caelum_coffee,CAELUM COFFEE,active,active,true,0,0,true,OK
+tenant_comidas_rapidas,DEMO IDON V1,active,active,true,11,11,true,OK
+tenant_odonto_smart,ODONTO SMART,suspended,suspended,true,4,4,true,OK
+tenant_pruebas,PRUEBAS,active,active,true,10,10,true,OK
+tenant_ranchobravo_s_a_s,RANCHOBRAVO S.A.S.,active,active,true,10,10,true,OK
+tenant_restaurante_de_asados_mileika_2,RESTAURANTE DE ASADOS MILEIKA 2,suspended,suspended,true,5,5,true,OK
+tenant_system_design,SYSTEM DESIGN,active,active,true,7,7,true,OK

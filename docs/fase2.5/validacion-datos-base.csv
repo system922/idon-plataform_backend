@@ -1,0 +1,13 @@
+elemento,valor
+branches/MATRIZ,MATRIZ
+emission_points/001,001
+warehouses/CENTRAL,CENTRAL
+sri_sequences/01,0
+sri_sequences/04,0
+sri_sequences/05,0
+sri_sequences/06,0
+sri_sequences/07,0
+roles/manager,manager
+public.business_users creator owner,Sí
+tenant user_branch_assignments,Sí
+tenant_provisioning_manifest,Sí

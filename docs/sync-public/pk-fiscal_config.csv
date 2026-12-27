@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,fiscal_config,true,true,id
+development,fiscal_config,true,true,id

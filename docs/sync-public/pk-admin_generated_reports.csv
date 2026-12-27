@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,admin_generated_reports,true,true,id
+development,admin_generated_reports,true,true,id

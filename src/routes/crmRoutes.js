@@ -5,11 +5,132 @@ import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { sendCampaign, sendGenericEmail } from '../services/crmEmailService.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
+import { appendBranchCondition, resolveBranchScope } from '../utils/branchScope.js';
 
 cloudinary.config({ cloudinary_url: process.env.CLOUDINARY_URL });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
 
 const router = express.Router();
+router.use((req, res, next) => {
+  let featureRef;
+  let action;
+  if (req.path.startsWith('/segments')) {
+    featureRef = 'crm.segments';
+    action = req.method === 'POST' ? 'create' : 'read';
+  } else if (req.path.startsWith('/analytics/')) {
+    featureRef = 'crm.analytics';
+    action = 'read';
+  } else if (req.path.startsWith('/email-campaigns')) {
+    featureRef = 'crm.email';
+    if (req.method === 'GET' || req.method === 'HEAD') action = 'read';
+    else if (req.method === 'POST' && req.path.endsWith('/send')) action = 'update';
+    else if (req.method === 'POST') action = 'create';
+    else if (req.method === 'PUT' || req.method === 'PATCH') action = 'update';
+    else if (req.method === 'DELETE') action = 'delete';
+  }
+  if (!featureRef || !action) return next();
+  return requireFeatureAction(featureRef, action)(req, res, next);
+});
+
+async function getCrmBranchScope(req, schema) {
+  return resolveBranchScope(
+    schema,
+    req.user,
+    req.query.branch_id ?? req.query.branchId
+  );
+}
+
+function parseAnalyticsDate(value, fieldName) {
+  if (value == null || value === '') return null;
+  const parsedDate = typeof value === 'string'
+    ? new Date(`${value}T00:00:00.000Z`)
+    : null;
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+    Number.isNaN(parsedDate?.getTime()) ||
+    parsedDate.toISOString().slice(0, 10) !== value
+  ) {
+    const error = new Error(`Filtro ${fieldName} inválido`);
+    error.status = 400;
+    throw error;
+  }
+  return value;
+}
+
+async function getCrmAnalyticsFilters(req, schema, alias, params) {
+  const branchScope = await getCrmBranchScope(req, schema);
+  const conditions = [];
+  const branchCondition = appendBranchCondition(alias, branchScope, params);
+  if (branchCondition) conditions.push(branchCondition);
+
+  const rawEmissionPointId =
+    req.query.emission_point_id ?? req.query.emissionPointId;
+  let emissionPointId = null;
+  if (rawEmissionPointId != null && rawEmissionPointId !== '' &&
+      rawEmissionPointId !== 'all') {
+    emissionPointId = Number(rawEmissionPointId);
+    if (!Number.isSafeInteger(emissionPointId) || emissionPointId <= 0) {
+      const error = new Error('Filtro de punto de emisión inválido');
+      error.status = 400;
+      throw error;
+    }
+
+    const { rows } = await query(
+      `SELECT ep.id, ep.branch_id
+       FROM "${schema}".emission_points ep
+       JOIN "${schema}".branches b
+         ON b.id = ep.branch_id
+        AND b.active = TRUE
+       WHERE ep.id = $1
+         AND ep.active = TRUE`,
+      [emissionPointId]
+    );
+    const point = rows[0];
+    if (!point) {
+      const error = new Error('Punto de emisión no encontrado o inactivo');
+      error.status = 404;
+      throw error;
+    }
+    if (
+      (branchScope.branchId != null &&
+        Number(point.branch_id) !== branchScope.branchId) ||
+      (Array.isArray(branchScope.branchIds) &&
+        !branchScope.branchIds.includes(Number(point.branch_id)))
+    ) {
+      const error = new Error('No tienes acceso al punto de emisión seleccionado');
+      error.status = 403;
+      throw error;
+    }
+    params.push(emissionPointId);
+    conditions.push(`${alias}.emission_point_id = $${params.length}`);
+  }
+
+  const startDate = parseAnalyticsDate(
+    req.query.startDate ?? req.query.start_date,
+    'fecha inicial'
+  );
+  const endDate = parseAnalyticsDate(
+    req.query.endDate ?? req.query.end_date,
+    'fecha final'
+  );
+  if (startDate && endDate && startDate > endDate) {
+    const error = new Error('La fecha inicial no puede ser posterior a la fecha final');
+    error.status = 400;
+    throw error;
+  }
+  if (startDate) {
+    params.push(startDate);
+    conditions.push(`${alias}.created_at >= $${params.length}::date`);
+  }
+  if (endDate) {
+    params.push(endDate);
+    conditions.push(`${alias}.created_at < ($${params.length}::date + INTERVAL '1 day')`);
+  }
+
+  return { branchScope, conditions, startDate, endDate };
+}
 
 // ─────────────────────────────────────────────────────────────
 // HELPERS: Determinar fuente de datos (einvoicing vs POS)
@@ -43,7 +164,7 @@ async function getDataSource(schema) {
           source: 'einvoicing',
           ordersTable: 'einvoices',
           customerIdField: 'customer_ruc',
-          statusCondition: `status IN ('emitida', 'autorizada', 'valid', 'AUTORIZADO', 'paid')`,
+          statusCondition: `e.status IN ('emitida', 'autorizada', 'valid', 'AUTORIZADO', 'paid')`,
           taxColumn: 'iva_amount'
         };
       }
@@ -53,7 +174,7 @@ async function getDataSource(schema) {
       source: 'pos',
       ordersTable: 'pos_orders',
       customerIdField: 'customer_id',
-      statusCondition: `status = 'paid'`,
+      statusCondition: `e.status = 'paid'`,
       taxColumn: 'tax_amount'
     };
   } catch (error) {
@@ -62,7 +183,7 @@ async function getDataSource(schema) {
       source: 'pos',
       ordersTable: 'pos_orders',
       customerIdField: 'customer_id',
-      statusCondition: `status = 'paid'`,
+      statusCondition: `e.status = 'paid'`,
       taxColumn: 'tax_amount'
     };
   }
@@ -108,32 +229,36 @@ const PREDEFINED_SEGMENTS = [
 ];
 
 async function ensureSegmentsTable(schema) {
-  await query(`
-    CREATE TABLE IF NOT EXISTS "${schema}".crm_custom_segments (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      description TEXT,
-      color VARCHAR(20) DEFAULT '#6842fe',
-      conditions JSONB DEFAULT '{}',
-      created_at TIMESTAMPTZ DEFAULT NOW(),
-      updated_at TIMESTAMPTZ DEFAULT NOW()
-    )
-  `);
+  const { rows } = await query(
+    `SELECT to_regclass(format('%I.%I', $1::text, 'crm_custom_segments')) IS NOT NULL AS table_exists`,
+    [schema]
+  );
+  if (!rows[0]?.table_exists) {
+    const error = new Error('Falta la estructura provisionada de segmentos CRM');
+    error.status = 409;
+    throw error;
+  }
 }
 
-async function getCustomerStats(schema) {
+async function getCustomerStats(schema, branchScope) {
+  const params = [];
+  const branchCondition = appendBranchCondition('o', branchScope, params);
   const result = await query(`
     SELECT
-      c.id, c.name, c.email, c.phone, c.created_at,
+      c.id, c.name, c.email, c.phone, c.document_number, c.created_at,
       COUNT(o.id)::int AS total_orders,
       COALESCE(SUM(o.total), 0)::numeric AS total_spent,
       CASE WHEN COUNT(o.id) > 0 THEN COALESCE(SUM(o.total), 0) / COUNT(o.id) ELSE 0 END::numeric AS avg_ticket,
       MAX(o.created_at) AS last_purchase
     FROM "${schema}".customers c
-    LEFT JOIN "${schema}".pos_orders o ON o.customer_id = c.id AND o.status = 'paid'
-    GROUP BY c.id, c.name, c.email, c.phone, c.created_at
+    LEFT JOIN "${schema}".pos_orders o
+      ON o.customer_id = c.id
+     AND o.status = 'paid'
+     ${branchCondition ? `AND ${branchCondition}` : ''}
+    ${branchCondition ? 'WHERE o.id IS NOT NULL' : ''}
+    GROUP BY c.id, c.name, c.email, c.phone, c.document_number, c.created_at
     ORDER BY total_spent DESC
-  `);
+  `, params);
   return result.rows;
 }
 
@@ -162,7 +287,8 @@ router.get('/segments', authMiddleware, async (req, res) => {
     const schema = await getSchemaName(req);
     await ensureSegmentsTable(schema);
 
-    const customers = await getCustomerStats(schema);
+    const branchScope = await getCrmBranchScope(req, schema);
+    const customers = await getCustomerStats(schema, branchScope);
 
     const predefined = PREDEFINED_SEGMENTS.map(seg => {
       const filtered = customers.filter(seg.filter);
@@ -184,7 +310,7 @@ router.get('/segments', authMiddleware, async (req, res) => {
     res.json({ success: true, data: [...predefined, ...custom] });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -218,9 +344,11 @@ router.get('/segments/:segId/customers', authMiddleware, async (req, res) => {
     const schema = await getSchemaName(req);
     const { segId } = req.params;
     const { page = 1, limit = 10 } = req.query;
+    const searchTerm = String(req.query.search || '').trim().toLowerCase();
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
-    const customers = await getCustomerStats(schema);
+    const branchScope = await getCrmBranchScope(req, schema);
+    const customers = await getCustomerStats(schema, branchScope);
 
     let filtered;
     const predefined = PREDEFINED_SEGMENTS.find(s => s.id === segId);
@@ -232,12 +360,19 @@ router.get('/segments/:segId/customers', authMiddleware, async (req, res) => {
       filtered = applyCustomConditions(customers, segResult.rows[0].conditions || {});
     }
 
+    if (searchTerm) {
+      filtered = filtered.filter(customer =>
+        [customer.name, customer.email, customer.phone, customer.document_number]
+          .some(value => String(value || '').toLowerCase().includes(searchTerm))
+      );
+    }
+
     const total = filtered.length;
     const data = filtered.slice(offset, offset + parseInt(limit));
     res.json({ success: true, data, pagination: { page: parseInt(page), limit: parseInt(limit), total, totalPages: Math.ceil(total / parseInt(limit)) } });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -257,6 +392,11 @@ router.get('/analytics/debug', authMiddleware, async (req, res) => {
     }
 
     const dataSource = await getDataSource(schema);
+    const branchScope = await getCrmBranchScope(req, schema);
+    const einvoiceParams = [];
+    const einvoiceBranchCondition = appendBranchCondition('e', branchScope, einvoiceParams);
+    const posParams = [];
+    const posBranchCondition = appendBranchCondition('o', branchScope, posParams);
     
     let einvoicesCount = { rows: [{ count: 0, total: 0 }] };
     let posOrdersCount = { rows: [{ count: 0, total: 0 }] };
@@ -264,18 +404,20 @@ router.get('/analytics/debug', authMiddleware, async (req, res) => {
     try {
       einvoicesCount = await query(
         `SELECT COUNT(*) as count, COALESCE(SUM(total), 0) as total 
-         FROM "${schema}".einvoices 
-         WHERE ${dataSource.statusCondition}`,
-        []
+         FROM "${schema}".einvoices e
+         WHERE ${dataSource.statusCondition}
+           ${einvoiceBranchCondition ? `AND ${einvoiceBranchCondition}` : ''}`,
+        einvoiceParams
       );
     } catch (e) {}
     
     try {
       posOrdersCount = await query(
         `SELECT COUNT(*) as count, COALESCE(SUM(total), 0) as total 
-         FROM "${schema}".pos_orders 
-         WHERE status = 'paid'`,
-        []
+         FROM "${schema}".pos_orders o
+         WHERE o.status = 'paid'
+           ${posBranchCondition ? `AND ${posBranchCondition}` : ''}`,
+        posParams
       );
     } catch (e) {}
 
@@ -295,7 +437,69 @@ router.get('/analytics/debug', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en debug:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * GET /api/crm/analytics/filter-options
+ * Sucursales y puntos de emisión disponibles para filtrar analítica CRM.
+ */
+router.get('/analytics/filter-options', authMiddleware, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) {
+      return res.status(400).json({ error: 'Business context required' });
+    }
+
+    const branchScope = await getCrmBranchScope(req, schema);
+    const params = [];
+    const branchConditions = ['b.active = TRUE'];
+    if (branchScope.branchId != null) {
+      params.push(branchScope.branchId);
+      branchConditions.push(`b.id = $${params.length}`);
+    } else if (Array.isArray(branchScope.branchIds)) {
+      params.push(branchScope.branchIds);
+      branchConditions.push(`b.id = ANY($${params.length}::integer[])`);
+    }
+    const { rows } = await query(
+      `SELECT b.id AS branch_id, b.code AS branch_code, b.name AS branch_name,
+              ep.id AS emission_point_id, ep.code AS emission_point_code,
+              ep.description AS emission_point_name
+       FROM "${schema}".branches b
+       LEFT JOIN "${schema}".emission_points ep
+         ON ep.branch_id = b.id
+        AND ep.active = TRUE
+       WHERE ${branchConditions.join(' AND ')}
+       ORDER BY b.name, ep.code`,
+      params
+    );
+    const branches = new Map();
+    const emissionPoints = [];
+    for (const row of rows) {
+      if (!branches.has(row.branch_id)) {
+        branches.set(row.branch_id, {
+          id: row.branch_id,
+          code: row.branch_code,
+          name: row.branch_name,
+        });
+      }
+      if (row.emission_point_id != null) {
+        emissionPoints.push({
+          id: row.emission_point_id,
+          branch_id: row.branch_id,
+          code: row.emission_point_code,
+          name: row.emission_point_name,
+        });
+      }
+    }
+    return res.json({
+      branches: [...branches.values()],
+      emissionPoints,
+    });
+  } catch (err) {
+    console.error('Error en analytics/filter-options:', err);
+    return res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -311,33 +515,53 @@ router.get('/analytics/summary', authMiddleware, async (req, res) => {
     }
 
     const dataSource = await getDataSource(schema);
+    const params = [];
+    const filters = await getCrmAnalyticsFilters(
+      req,
+      schema,
+      dataSource.source === 'einvoicing' ? 'e' : 'o',
+      params
+    );
+    const filterSql = filters.conditions.map(condition => `AND ${condition}`).join(' ');
+    const hasTransactionFilters = filters.conditions.length > 0;
     
     let totalRevenueQuery = '';
     let totalOrdersQuery = '';
     let avgTicketQuery = '';
     let customersLast30dQuery = '';
+    let totalCustomersQuery = `(SELECT COUNT(*) FROM "${schema}".customers)`;
+    let activeCustomersQuery = `(SELECT COUNT(*) FROM "${schema}".customers WHERE is_active = true)`;
     
     if (dataSource.source === 'einvoicing') {
-      totalRevenueQuery = `(SELECT COALESCE(SUM(total), 0) FROM "${schema}".einvoices WHERE ${dataSource.statusCondition})`;
-      totalOrdersQuery = `(SELECT COUNT(*) FROM "${schema}".einvoices WHERE ${dataSource.statusCondition})`;
-      avgTicketQuery = `(SELECT COALESCE(AVG(total), 0) FROM "${schema}".einvoices WHERE ${dataSource.statusCondition})`;
-      customersLast30dQuery = `(SELECT COUNT(DISTINCT customer_ruc) FROM "${schema}".einvoices WHERE ${dataSource.statusCondition} AND created_at > NOW() - INTERVAL '30 days')`;
+      totalRevenueQuery = `(SELECT COALESCE(SUM(e.total), 0) FROM "${schema}".einvoices e WHERE ${dataSource.statusCondition} ${filterSql})`;
+      totalOrdersQuery = `(SELECT COUNT(*) FROM "${schema}".einvoices e WHERE ${dataSource.statusCondition} ${filterSql})`;
+      avgTicketQuery = `(SELECT COALESCE(AVG(e.total), 0) FROM "${schema}".einvoices e WHERE ${dataSource.statusCondition} ${filterSql})`;
+      customersLast30dQuery = `(SELECT COUNT(DISTINCT e.customer_ruc) FROM "${schema}".einvoices e WHERE ${dataSource.statusCondition} ${filterSql} AND e.created_at > NOW() - INTERVAL '30 days')`;
+      if (hasTransactionFilters) {
+        totalCustomersQuery = `(SELECT COUNT(DISTINCT e.customer_ruc) FROM "${schema}".einvoices e WHERE ${dataSource.statusCondition} ${filterSql})`;
+        activeCustomersQuery = `(SELECT COUNT(DISTINCT c.id) FROM "${schema}".customers c JOIN "${schema}".einvoices e ON e.customer_ruc = c.document_number WHERE c.is_active = true AND ${dataSource.statusCondition} ${filterSql})`;
+      }
     } else {
-      totalRevenueQuery = `(SELECT COALESCE(SUM(total), 0) FROM "${schema}".pos_orders WHERE status = 'paid')`;
-      totalOrdersQuery = `(SELECT COUNT(*) FROM "${schema}".pos_orders WHERE status = 'paid')`;
-      avgTicketQuery = `(SELECT COALESCE(AVG(total), 0) FROM "${schema}".pos_orders WHERE status = 'paid')`;
-      customersLast30dQuery = `(SELECT COUNT(DISTINCT customer_id) FROM "${schema}".pos_orders WHERE status = 'paid' AND created_at > NOW() - INTERVAL '30 days')`;
+      totalRevenueQuery = `(SELECT COALESCE(SUM(o.total), 0) FROM "${schema}".pos_orders o WHERE o.status = 'paid' ${filterSql})`;
+      totalOrdersQuery = `(SELECT COUNT(*) FROM "${schema}".pos_orders o WHERE o.status = 'paid' ${filterSql})`;
+      avgTicketQuery = `(SELECT COALESCE(AVG(o.total), 0) FROM "${schema}".pos_orders o WHERE o.status = 'paid' ${filterSql})`;
+      customersLast30dQuery = `(SELECT COUNT(DISTINCT o.customer_id) FROM "${schema}".pos_orders o WHERE o.status = 'paid' ${filterSql} AND o.created_at > NOW() - INTERVAL '30 days')`;
+      if (hasTransactionFilters) {
+        totalCustomersQuery = `(SELECT COUNT(DISTINCT o.customer_id) FROM "${schema}".pos_orders o WHERE o.status = 'paid' ${filterSql})`;
+        activeCustomersQuery = `(SELECT COUNT(DISTINCT c.id) FROM "${schema}".customers c JOIN "${schema}".pos_orders o ON o.customer_id = c.id WHERE c.is_active = true AND o.status = 'paid' ${filterSql})`;
+      }
     }
 
     const result = await query(
       `SELECT
-         COUNT(*) as total_customers,
-         COUNT(CASE WHEN is_active = true THEN 1 END) as active_customers,
+         ${totalCustomersQuery} as total_customers,
+         ${activeCustomersQuery} as active_customers,
          ${totalRevenueQuery} as total_revenue,
          ${totalOrdersQuery} as total_orders,
          ${avgTicketQuery} as avg_ticket,
          ${customersLast30dQuery} as customers_last_30d
-       FROM "${schema}".customers`
+       FROM (SELECT 1) AS summary`,
+      params
     );
 
     res.json({
@@ -349,7 +573,7 @@ router.get('/analytics/summary', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en summary:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -365,12 +589,17 @@ router.get('/analytics/customer-segments', authMiddleware, async (req, res) => {
     }
 
     const dataSource = await getDataSource(schema);
+    const params = [];
+    const filters = await getCrmAnalyticsFilters(req, schema, 'e', params);
     
     let joinCondition = '';
     if (dataSource.source === 'einvoicing') {
       joinCondition = `e.customer_ruc = c.document_number AND ${dataSource.statusCondition}`;
     } else {
       joinCondition = `e.customer_id = c.id AND e.status = 'paid'`;
+    }
+    if (filters.conditions.length) {
+      joinCondition += ` AND ${filters.conditions.join(' AND ')}`;
     }
 
     const result = await query(
@@ -386,6 +615,7 @@ router.get('/analytics/customer-segments', authMiddleware, async (req, res) => {
         FROM "${schema}".customers c
         LEFT JOIN "${schema}".${dataSource.ordersTable} e ON ${joinCondition}
         GROUP BY c.id
+        ${filters.conditions.length ? 'HAVING COUNT(e.id) > 0' : ''}
       ),
       segments AS (
         SELECT 
@@ -413,7 +643,7 @@ router.get('/analytics/customer-segments', authMiddleware, async (req, res) => {
           WHEN 'ocasional' THEN 3
           WHEN 'nuevo' THEN 4
         END`,
-      []
+      params
     );
 
     res.json({
@@ -422,7 +652,7 @@ router.get('/analytics/customer-segments', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en customer-segments:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -439,6 +669,8 @@ router.get('/analytics/top-customers', authMiddleware, async (req, res) => {
 
     const { limit = 10, period = 'all' } = req.query;
     const dataSource = await getDataSource(schema);
+    const params = [parseInt(limit)];
+    const filters = await getCrmAnalyticsFilters(req, schema, 'e', params);
     
     let dateFilter = '';
     if (period === 'month') {
@@ -452,6 +684,9 @@ router.get('/analytics/top-customers', authMiddleware, async (req, res) => {
       joinCondition = `e.customer_ruc = c.document_number AND ${dataSource.statusCondition}`;
     } else {
       joinCondition = `e.customer_id = c.id AND e.status = 'paid'`;
+    }
+    if (filters.conditions.length) {
+      joinCondition += ` AND ${filters.conditions.join(' AND ')}`;
     }
 
     const result = await query(
@@ -470,7 +705,7 @@ router.get('/analytics/top-customers', authMiddleware, async (req, res) => {
        HAVING COALESCE(SUM(e.total), 0) > 0
        ORDER BY total_spent DESC
        LIMIT $1`,
-      [parseInt(limit)]
+      params
     );
 
     res.json({
@@ -479,7 +714,7 @@ router.get('/analytics/top-customers', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en top-customers:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -495,12 +730,16 @@ router.get('/analytics/sales-by-hour', authMiddleware, async (req, res) => {
     }
 
     const dataSource = await getDataSource(schema);
-    
+    const params = [];
+    const filters = await getCrmAnalyticsFilters(req, schema, 'e', params);
     let whereCondition = '';
     if (dataSource.source === 'einvoicing') {
       whereCondition = `WHERE ${dataSource.statusCondition}`;
     } else {
-      whereCondition = `WHERE status = 'paid'`;
+      whereCondition = `WHERE e.status = 'paid'`;
+    }
+    if (filters.conditions.length) {
+      whereCondition += ` AND ${filters.conditions.join(' AND ')}`;
     }
 
     const result = await query(
@@ -508,11 +747,11 @@ router.get('/analytics/sales-by-hour', authMiddleware, async (req, res) => {
          EXTRACT(HOUR FROM created_at) as hour,
          COALESCE(SUM(total), 0) as total_sales,
          COUNT(*) as order_count
-       FROM "${schema}".${dataSource.ordersTable}
+       FROM "${schema}".${dataSource.ordersTable} e
        ${whereCondition}
        GROUP BY EXTRACT(HOUR FROM created_at)
        ORDER BY hour`,
-      []
+      params
     );
 
     const hoursMap = new Map(result.rows.map(r => [Number(r.hour), r]));
@@ -531,7 +770,7 @@ router.get('/analytics/sales-by-hour', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en sales-by-hour:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -547,12 +786,16 @@ router.get('/analytics/sales-by-day', authMiddleware, async (req, res) => {
     }
 
     const dataSource = await getDataSource(schema);
-    
+    const params = [];
+    const filters = await getCrmAnalyticsFilters(req, schema, 'e', params);
     let whereCondition = '';
     if (dataSource.source === 'einvoicing') {
       whereCondition = `WHERE ${dataSource.statusCondition}`;
     } else {
-      whereCondition = `WHERE status = 'paid'`;
+      whereCondition = `WHERE e.status = 'paid'`;
+    }
+    if (filters.conditions.length) {
+      whereCondition += ` AND ${filters.conditions.join(' AND ')}`;
     }
 
     const result = await query(
@@ -569,11 +812,11 @@ router.get('/analytics/sales-by-day', authMiddleware, async (req, res) => {
          END as day_name,
          COALESCE(SUM(total), 0) as total_sales,
          COUNT(*) as order_count
-       FROM "${schema}".${dataSource.ordersTable}
+       FROM "${schema}".${dataSource.ordersTable} e
        ${whereCondition}
        GROUP BY EXTRACT(DOW FROM created_at)
        ORDER BY day_of_week`,
-      []
+      params
     );
 
     res.json({
@@ -582,7 +825,7 @@ router.get('/analytics/sales-by-day', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en sales-by-day:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -597,36 +840,50 @@ router.get('/analytics/monthly-trend', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Business context required' });
     }
 
-    const { months = 6 } = req.query;
+    const rawMonths = req.query.months ?? '6';
+    const months = Number(rawMonths);
+    if (!Number.isSafeInteger(months) || months < 1 || months > 24) {
+      return res.status(400).json({
+        success: false,
+        error: 'El rango mensual debe estar entre 1 y 24 meses',
+      });
+    }
     const dataSource = await getDataSource(schema);
-    
+    const params = [];
+    const filters = await getCrmAnalyticsFilters(req, schema, 'e', params);
     let whereCondition = '';
     if (dataSource.source === 'einvoicing') {
       whereCondition = `WHERE ${dataSource.statusCondition}`;
     } else {
-      whereCondition = `WHERE status = 'paid'`;
+      whereCondition = `WHERE e.status = 'paid'`;
+    }
+    if (filters.conditions.length) {
+      whereCondition += ` AND ${filters.conditions.join(' AND ')}`;
     }
     
     let uniqueCustomersField = '';
     if (dataSource.source === 'einvoicing') {
-      uniqueCustomersField = 'COUNT(DISTINCT customer_ruc) as unique_customers';
+      uniqueCustomersField = 'COUNT(DISTINCT e.customer_ruc) as unique_customers';
     } else {
-      uniqueCustomersField = 'COUNT(DISTINCT customer_id) as unique_customers';
+      uniqueCustomersField = 'COUNT(DISTINCT e.customer_id) as unique_customers';
     }
 
+    const trendWindow = filters.startDate || filters.endDate
+      ? ''
+      : `AND e.created_at > NOW() - INTERVAL '${months} months'`;
     const result = await query(
       `SELECT 
-         EXTRACT(YEAR FROM created_at) as year,
-         EXTRACT(MONTH FROM created_at) as month,
-         TO_CHAR(DATE_TRUNC('month', created_at), 'YYYY-MM') as month_key,
-         COALESCE(SUM(total), 0) as total_sales,
+         EXTRACT(YEAR FROM e.created_at) as year,
+         EXTRACT(MONTH FROM e.created_at) as month,
+         TO_CHAR(DATE_TRUNC('month', e.created_at), 'YYYY-MM') as month_key,
+         COALESCE(SUM(e.total), 0) as total_sales,
          ${uniqueCustomersField}
-       FROM "${schema}".${dataSource.ordersTable}
+       FROM "${schema}".${dataSource.ordersTable} e
        ${whereCondition}
-         AND created_at > NOW() - INTERVAL '${months} months'
-       GROUP BY EXTRACT(YEAR FROM created_at), EXTRACT(MONTH FROM created_at), DATE_TRUNC('month', created_at)
+         ${trendWindow}
+       GROUP BY EXTRACT(YEAR FROM e.created_at), EXTRACT(MONTH FROM e.created_at), DATE_TRUNC('month', e.created_at)
        ORDER BY year, month`,
-      []
+      params
     );
 
     res.json({
@@ -635,7 +892,7 @@ router.get('/analytics/monthly-trend', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en monthly-trend:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -651,12 +908,16 @@ router.get('/analytics/customer-lifetime-value', authMiddleware, async (req, res
     }
 
     const dataSource = await getDataSource(schema);
-    
+    const params = [];
+    const filters = await getCrmAnalyticsFilters(req, schema, 'e', params);
     let joinCondition = '';
     if (dataSource.source === 'einvoicing') {
       joinCondition = `e.customer_ruc = c.document_number AND ${dataSource.statusCondition}`;
     } else {
       joinCondition = `e.customer_id = c.id AND e.status = 'paid'`;
+    }
+    if (filters.conditions.length) {
+      joinCondition += ` AND ${filters.conditions.join(' AND ')}`;
     }
 
     const result = await query(
@@ -668,6 +929,7 @@ router.get('/analytics/customer-lifetime-value', authMiddleware, async (req, res
         FROM "${schema}".customers c
         LEFT JOIN "${schema}".${dataSource.ordersTable} e ON ${joinCondition}
         GROUP BY c.id
+        ${filters.conditions.length ? 'HAVING COUNT(e.id) > 0' : ''}
       )
       SELECT 
         AVG(total_spent) as avg_clv,
@@ -675,7 +937,7 @@ router.get('/analytics/customer-lifetime-value', authMiddleware, async (req, res
         MAX(total_spent) as max_clv,
         AVG(CASE WHEN total_orders > 0 THEN total_spent * 4 ELSE 0 END) as avg_projected_annual
       FROM customer_clv`,
-      []
+      params
     );
 
     res.json({
@@ -684,7 +946,7 @@ router.get('/analytics/customer-lifetime-value', authMiddleware, async (req, res
     });
   } catch (err) {
     console.error('Error en customer-lifetime-value:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -745,8 +1007,6 @@ router.post('/email-campaigns', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Título, asunto y contenido son requeridos' });
     }
 
-    await query(`ALTER TABLE "${schema}".email_campaigns ADD COLUMN IF NOT EXISTS image_url TEXT`).catch(() => {});
-
     const result = await query(`
       INSERT INTO "${schema}".email_campaigns (title, subject, content, is_active, image_url)
       VALUES ($1, $2, $3, $4, $5)
@@ -768,8 +1028,6 @@ router.put('/email-campaigns/:id', authMiddleware, async (req, res) => {
     const schema = await getSchemaName(req);
     const { id } = req.params;
     const { title, subject, content, is_active, image_url } = req.body;
-
-    await query(`ALTER TABLE "${schema}".email_campaigns ADD COLUMN IF NOT EXISTS image_url TEXT`).catch(() => {});
 
     const result = await query(`
       UPDATE "${schema}".email_campaigns
@@ -856,7 +1114,8 @@ router.post('/email-campaigns/:id/send', authMiddleware, async (req, res) => {
       customers = r.rows;
     } else if (!send_to_all && segment_id) {
       // Por segmento (predefinido o custom)
-      const allStats = await getCustomerStats(schema);
+      const branchScope = await getCrmBranchScope(req, schema);
+      const allStats = await getCustomerStats(schema, branchScope);
       const predefined = PREDEFINED_SEGMENTS.find(s => s.id === segment_id);
       let segFiltered;
       if (predefined) {

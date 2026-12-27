@@ -3,8 +3,26 @@ import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { emitToBusiness } from '../socket.js';
+import { deleteCache } from '../utils/cacheHelper.js';
+import { invalidateReports } from '../utils/financialCache.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
 
 const router = express.Router();
+const categoryActionByMethod = {
+  GET: 'read',
+  HEAD: 'read',
+  POST: 'create',
+  PUT: 'update',
+  PATCH: 'update',
+  DELETE: 'delete',
+};
+router.use((req, res, next) => {
+  const action = categoryActionByMethod[req.method];
+  if (!action) return next();
+  return requireFeatureAction('inventory.categories', action)(req, res, next);
+});
+const categoryCacheKey = businessId =>
+  `tenant:${businessId}:catalog:categories`;
 
 const SELECT_COLS = `
   id, 
@@ -62,7 +80,11 @@ router.post('/', authMiddleware, async (req, res) => {
        VALUES ($1, $2, $3) RETURNING ${SELECT_COLS}`,
       [name.trim(), description || null, is_active === true || is_active === 'true']
     );
-    const businessId = req.headers['x-business-id'] || req.user?.businessId;
+    const businessId = req.user?.businessId;
+    if (businessId) {
+      await deleteCache(categoryCacheKey(businessId));
+      await invalidateReports(businessId);
+    }
     emitToBusiness(businessId, 'data_changed', { entity: 'categories', action: 'created' });
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -93,7 +115,11 @@ router.put('/:id', authMiddleware, async (req, res) => {
     );
     if (result.rows.length === 0)
       return res.status(404).json({ error: 'Categoría no encontrada' });
-    const businessId = req.headers['x-business-id'] || req.user?.businessId;
+    const businessId = req.user?.businessId;
+    if (businessId) {
+      await deleteCache(categoryCacheKey(businessId));
+      await invalidateReports(businessId);
+    }
     emitToBusiness(businessId, 'data_changed', { entity: 'categories', action: 'updated' });
     res.json(result.rows[0]);
   } catch (err) {
@@ -136,7 +162,11 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     );
     if (result.rows.length === 0)
       return res.status(404).json({ error: 'Categoría no encontrada' });
-    const businessId = req.headers['x-business-id'] || req.user?.businessId;
+    const businessId = req.user?.businessId;
+    if (businessId) {
+      await deleteCache(categoryCacheKey(businessId));
+      await invalidateReports(businessId);
+    }
     emitToBusiness(businessId, 'data_changed', { entity: 'categories', action: 'deleted' });
     res.json({ success: true, id: req.params.id });
   } catch (err) {

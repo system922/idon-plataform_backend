@@ -1,0 +1,5 @@
+schema_name,proname,arguments,language,prosecdef
+tenant_comidas_rapidas,generate_order_number,,plpgsql,false
+tenant_comidas_rapidas,get_next_order_number,,plpgsql,false
+tenant_comidas_rapidas,update_product_supplier_history,,plpgsql,false
+tenant_comidas_rapidas,update_updated_at_column,,plpgsql,false

@@ -3,8 +3,8 @@ import { getClient } from '../config/database.js';
 import logger from '../utils/logger.js';
 
 /**
- * Solo crea el negocio (business) y vincula usuario, sin activar módulos ni crear tablas.
- * Útil para la aprobación sin provisionamiento.
+ * Crea el negocio y asigna los módulos/features seleccionados, pero no activa el negocio
+ * ni crea sus tablas. La activación del negocio queda para el flujo de pago.
  * @param {string} requestId - UUID de business_registration_requests
  * @param {string} adminId   - UUID del admin que aprueba
  * @returns {Promise<{ businessId: string, schemaName: string, slug: string }>}
@@ -42,7 +42,7 @@ export const createBusinessFromRequest = async (requestId, adminId) => {
       throw new Error(`Business with slug '${req.slug}' is already provisioned`);
     }
 
-    // 3. Crear public.businesses (sin activar módulos ni features)
+    // 3. Crear public.businesses inactivo hasta completar el pago
     await client.query(
       `INSERT INTO public.businesses
          (id, slug, name, business_type_id, schema_name,
@@ -51,19 +51,41 @@ export const createBusinessFromRequest = async (requestId, adminId) => {
       [businessId, req.slug, req.business_name, req.business_type_id, schemaName]
     );
 
+    // Las selecciones de la solicitud se asignan al negocio para poder aprovisionarlo.
+    // Mantener is_active del negocio en FALSE evita habilitar el acceso antes del pago.
+    await client.query(
+      `INSERT INTO public.business_modules
+         (id, business_id, module_id, is_active, activated_at, created_at, updated_at)
+       SELECT gen_random_uuid(), $1, brm.module_id, TRUE, NOW(), NOW(), NOW()
+       FROM public.business_registration_request_modules brm
+       WHERE brm.request_id = $2
+       ON CONFLICT (business_id, module_id) DO UPDATE
+         SET is_active = TRUE, activated_at = NOW(), deactivated_at = NULL, updated_at = NOW()`,
+      [businessId, requestId]
+    );
 
+    await client.query(
+      `INSERT INTO public.business_features
+         (id, business_id, feature_id, is_active, activated_at, created_at, updated_at)
+       SELECT gen_random_uuid(), $1, brf.feature_id, TRUE, NOW(), NOW(), NOW()
+       FROM public.business_registration_request_features brf
+       WHERE brf.request_id = $2
+       ON CONFLICT (business_id, feature_id) DO UPDATE
+         SET is_active = TRUE, activated_at = NOW(), deactivated_at = NULL, updated_at = NOW()`,
+      [businessId, requestId]
+    );
 
     // 4. Buscar el user_id del solicitante
     const userId = req.user_id;
 
-    // 5. Buscar rol 'manager'
+    // 5. Buscar rol 'owner'
     const { rows: roleRows } = await client.query(
-      `SELECT id FROM public.roles WHERE code = 'manager' LIMIT 1`
+      `SELECT id FROM public.roles WHERE code = 'owner' LIMIT 1`
     );
-    if (roleRows.length === 0) throw new Error('Role manager not found in public.roles');
+    if (roleRows.length === 0) throw new Error('Role owner not found in public.roles');
     const roleId = roleRows[0].id;
 
-    // 6. Vincular usuario al negocio como manager/owner
+    // 6. Vincular usuario al negocio como propietario
     if (userId) {
       await client.query(
         `INSERT INTO public.business_users
@@ -91,7 +113,7 @@ export const createBusinessFromRequest = async (requestId, adminId) => {
     await client.query('COMMIT');
 
     logger.info(
-      `[APPROVE] Solicitud ${requestId} aprobada — business=${businessId} schema=${schemaName} (sin módulos ni tablas)`
+      `[APPROVE] Solicitud ${requestId} aprobada — business=${businessId} schema=${schemaName} (inactivo hasta el pago)`
     );
 
     return {
@@ -111,8 +133,8 @@ export const createBusinessFromRequest = async (requestId, adminId) => {
 
 
 /**
- * Crea (o verifica) las tablas del tenant para un negocio existente,
- * basado en los módulos que tiene activos en ese momento.
+ * Aprovisiona un schema tenant nuevo desde la selección aprobada. El SQL rechaza
+ * schemas existentes sin manifiesto o con una firma estructural incompatible.
  * @param {string} businessId - UUID del negocio
  * @returns {Promise<{ success: boolean, schema: string, tablesCreated: number, modules: string[] }>}
  */

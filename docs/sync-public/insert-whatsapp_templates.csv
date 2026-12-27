@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+whatsapp_templates,5,5,0,5,0,sin nuevas filas; existente o conflicto,insert on conflict do nothing

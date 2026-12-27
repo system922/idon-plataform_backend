@@ -1,0 +1,3 @@
+metric,value,status
+tenant_prueba_fase261,102,antes de schema_migrations
+tenant_prueba_fase261,103,si se agrega schema_migrations

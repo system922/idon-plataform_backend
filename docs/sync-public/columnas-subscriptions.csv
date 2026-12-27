@@ -1,0 +1,33 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,subscriptions,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,subscriptions,business_id,uuid,uuid,NO,,NO,,NEVER
+production,subscriptions,status,varchar,character varying,YES,'pending_activation'::character varying,NO,,NEVER
+production,subscriptions,billing_period,varchar,character varying,YES,'monthly'::character varying,NO,,NEVER
+production,subscriptions,billing_day,int4,integer,YES,1,NO,,NEVER
+production,subscriptions,amount_monthly,numeric,numeric,YES,,NO,,NEVER
+production,subscriptions,amount_annual,numeric,numeric,YES,,NO,,NEVER
+production,subscriptions,total_amount,numeric,numeric,YES,,NO,,NEVER
+production,subscriptions,discount_percentage,numeric,numeric,YES,0,NO,,NEVER
+production,subscriptions,next_billing_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,subscriptions,activated_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,subscriptions,suspended_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,subscriptions,cancelled_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,subscriptions,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,subscriptions,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,subscriptions,paid_until,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,subscriptions,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,subscriptions,business_id,uuid,uuid,NO,,NO,,NEVER
+development,subscriptions,status,varchar,character varying,YES,'pending_activation'::character varying,NO,,NEVER
+development,subscriptions,billing_period,varchar,character varying,YES,'monthly'::character varying,NO,,NEVER
+development,subscriptions,billing_day,int4,integer,YES,1,NO,,NEVER
+development,subscriptions,amount_monthly,numeric,numeric,YES,,NO,,NEVER
+development,subscriptions,amount_annual,numeric,numeric,YES,,NO,,NEVER
+development,subscriptions,total_amount,numeric,numeric,YES,,NO,,NEVER
+development,subscriptions,discount_percentage,numeric,numeric,YES,0,NO,,NEVER
+development,subscriptions,next_billing_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,subscriptions,activated_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,subscriptions,suspended_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,subscriptions,cancelled_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,subscriptions,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,subscriptions,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,subscriptions,paid_until,timestamptz,timestamp with time zone,YES,,NO,,NEVER

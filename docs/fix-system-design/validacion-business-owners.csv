@@ -1,0 +1,2 @@
+table,user_id,profile_email,profile_exists,business_id_column_exists,relation_scope,action
+public.business_owners,c13c57f0-bed7-4ad3-b727-ce8e23a5d9d4,system.design.ec@gmail.com,true,false,global por user_id; se relaciona con el negocio mediante business_users,sin cambio; perfil ya existente

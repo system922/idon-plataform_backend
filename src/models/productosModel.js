@@ -64,6 +64,69 @@ export const findAll = async (schema, includeInactive = false) => {
   return rows.map(normalizeProduct);
 };
 
+export const findAllByWarehouse = async (
+  schema,
+  warehouseId,
+  includeInactive = false,
+  categoryId = null
+) => {
+  const conditions = [
+    includeInactive ? null : 'p.is_active = true',
+    categoryId ? 'p.category_id = $2' : null
+  ].filter(Boolean);
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const params = categoryId ? [warehouseId, categoryId] : [warehouseId];
+  const { rows } = await query(
+    `SELECT ${SELECT.replace(
+      'p.stock, p.min_stock',
+      'COALESCE(ps.quantity, 0) AS stock, p.min_stock'
+    )}
+     FROM "${schema}".products p
+     LEFT JOIN "${schema}".categories c ON p.category_id = c.id
+     LEFT JOIN "${schema}".product_stock ps
+       ON ps.product_id = p.id AND ps.warehouse_id = $1
+     ${where}
+     ORDER BY p.name ASC`,
+    params
+  );
+  return rows.map(normalizeProduct);
+};
+
+export const findAllByBranch = async (
+  schema,
+  branchId,
+  includeInactive = false,
+  categoryId = null
+) => {
+  const conditions = [
+    includeInactive ? null : 'p.is_active = true',
+    categoryId ? 'p.category_id = $2' : null
+  ].filter(Boolean);
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const params = categoryId ? [branchId, categoryId] : [branchId];
+  const { rows } = await query(
+    `SELECT ${SELECT.replace(
+      'p.stock, p.min_stock',
+      'COALESCE(branch_stock.quantity, 0) AS stock, p.min_stock'
+    )}
+     FROM "${schema}".products p
+     LEFT JOIN "${schema}".categories c ON p.category_id = c.id
+     LEFT JOIN (
+       SELECT ps.product_id, SUM(ps.quantity)::numeric AS quantity
+       FROM "${schema}".product_stock ps
+       JOIN "${schema}".warehouses w ON w.id = ps.warehouse_id
+       WHERE w.branch_id = $1
+         AND w.active = TRUE
+         AND w.type IN ('SUCURSAL', 'ADICIONAL')
+       GROUP BY ps.product_id
+     ) branch_stock ON branch_stock.product_id = p.id
+     ${where}
+     ORDER BY p.name ASC`,
+    params
+  );
+  return rows.map(normalizeProduct);
+};
+
 export const findByCategory = async (schema, category_id, includeInactive = false) => {
   const where = includeInactive ? 'WHERE p.category_id = $1' : 'WHERE p.category_id = $1 AND p.is_active = true';
   const { rows } = await query(
@@ -161,13 +224,16 @@ export const insert = async (schema, d) => {
       d.name, d.description, d.category_id,
       d.sellingPrice, d.unitCost, d.taxRate, d.isTaxable,
       d.productType || 'COMMERCIAL',
-      d.isActive !== false, d.sku, d.barcode || genEAN13(), d.stock || 0, d.minStock || 0,
+      d.isActive !== false, d.sku, d.barcode || genEAN13(), 0, d.minStock || 0,
     ]
   );
   return normalizeProduct(rows[0]);
 };
 
 export const updateById = async (schema, id, d) => {
+  if (d.stock !== undefined && d.stock !== null) {
+    throw new Error('Stock must be changed through a warehouse inventory movement');
+  }
   const updates = [];
   const values = [];
   let idx = 1;
@@ -195,10 +261,6 @@ export const updateById = async (schema, id, d) => {
   if (d.isActive !== undefined && d.isActive !== null) {
     updates.push(`is_active = $${idx++}`);
     values.push(d.isActive);
-  }
-  if (d.stock !== undefined && d.stock !== null) {
-    updates.push(`stock = $${idx++}`);
-    values.push(d.stock);
   }
   if (d.category_id !== undefined) {
     updates.push(`category_id = $${idx++}`);

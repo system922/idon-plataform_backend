@@ -1,6 +1,11 @@
 // src/controllers/businessStatusController.js
 import { query } from '../config/database.js';
 import logger from '../utils/logger.js';
+import { incrementCacheVersion } from '../utils/cacheHelper.js';
+
+const businessStatusVersionKey = businessId => `tenant:${businessId}:business-status:version`;
+const navigationVersionKey = businessId => `tenant:${businessId}:nav:version`;
+const ownerTreeVersionKey = businessId => `tenant:${businessId}:owner:tree:version`;
 
 /**
  * GET /api/business-status/my-status
@@ -9,7 +14,7 @@ import logger from '../utils/logger.js';
 export const getMyStatus = async (req, res) => {
   try {
     const userId = req.user?.userId || req.user?.id;
-    const businessId = req.user?.businessId || req.user?.business_id;
+    const businessId = req.businessId || req.user?.businessId || req.user?.business_id;
 
     if (!businessId) {
       return res.status(400).json({
@@ -128,7 +133,7 @@ export const getMyStatus = async (req, res) => {
 export const getBusinessStatus = async (req, res) => {
   try {
     const userId = req.user?.userId || req.user?.id;
-    const businessId = req.user?.businessId || req.user?.business_id;
+    const businessId = req.businessId || req.user?.businessId || req.user?.business_id;
 
     if (!businessId) {
       return res.status(400).json({
@@ -141,7 +146,6 @@ export const getBusinessStatus = async (req, res) => {
     const businessResult = await query(
       `SELECT b.id, b.slug, b.name, b.is_active, b.is_verified,
               b.schema_name, b.business_type_id,
-              b.status, b.suspended_at, b.suspension_reason,
               b.created_at, b.updated_at
        FROM public.businesses b
        WHERE b.id = $1`,
@@ -157,12 +161,7 @@ export const getBusinessStatus = async (req, res) => {
 
     const business = businessResult.rows[0];
 
-    // 2. Verificar si el negocio está suspendido
-    const isSuspended = business.status === 'suspended' || 
-                        business.status === 'inactive' ||
-                        !business.is_active;
-
-    // 3. Verificar si tiene pagos pendientes
+    // 2. Verificar si tiene pagos pendientes
     const paymentResult = await query(
       `SELECT COUNT(*) as pending_count
        FROM public.billing_history bh
@@ -175,23 +174,24 @@ export const getBusinessStatus = async (req, res) => {
 
     const hasPendingPayment = parseInt(paymentResult.rows[0].pending_count) > 0;
 
-    // 4. Obtener información de la suscripción activa
+    // 3. Obtener la suscripción más reciente
     const subscriptionResult = await query(
       `SELECT s.id, s.status, s.billing_period, 
               s.amount_monthly, s.amount_annual,
               s.next_billing_at, s.activated_at,
-              s.total_amount, s.discount_percentage
+              s.total_amount, s.discount_percentage, s.suspended_at
        FROM public.subscriptions s
        WHERE s.business_id = $1
-         AND s.is_active = TRUE
        ORDER BY s.created_at DESC
        LIMIT 1`,
       [businessId]
     );
 
     const subscription = subscriptionResult.rows[0] || null;
+    const isSuspended = !business.is_active ||
+      ['suspended', 'inactive'].includes(subscription?.status);
 
-    // 5. Obtener el plan del negocio
+    // 4. Obtener el plan del negocio
     let plan = null;
     if (subscription) {
       // Obtener módulos activos del negocio
@@ -212,7 +212,7 @@ export const getBusinessStatus = async (req, res) => {
       };
     }
 
-    // 6. Obtener pagos pendientes detallados
+    // 5. Obtener pagos pendientes detallados
     const pendingPaymentsResult = await query(
       `SELECT bh.id, bh.amount, bh.billing_date, bh.status, bh.description,
               bh.invoice_number, bh.billing_period
@@ -224,17 +224,17 @@ export const getBusinessStatus = async (req, res) => {
       [businessId]
     );
 
-    // 7. Determinar el estado final del negocio
+    // 6. Determinar el estado final del negocio
     let status = 'active';
     if (isSuspended) {
-      status = business.status || 'suspended';
+      status = subscription?.status === 'inactive' ? 'inactive' : 'suspended';
     } else if (hasPendingPayment) {
       status = 'payment_pending';
     } else if (!business.is_verified) {
       status = 'pending';
     }
 
-    // 8. Construir respuesta
+    // 7. Construir respuesta
     const response = {
       ok: true,
       status: status,
@@ -247,9 +247,9 @@ export const getBusinessStatus = async (req, res) => {
         name: business.name,
         slug: business.slug,
         schemaName: business.schema_name,
-        status: business.status,
-        suspendedAt: business.suspended_at,
-        suspensionReason: business.suspension_reason
+        status: status,
+        suspendedAt: subscription?.suspended_at || null,
+        suspensionReason: null
       },
       subscription: subscription ? {
         id: subscription.id,
@@ -316,25 +316,40 @@ export const updateBusinessStatus = async (req, res) => {
       });
     }
 
-    // Actualizar estado del negocio
-    const result = await query(
+    const { rows: businessRows } = await query(
       `UPDATE public.businesses
-       SET status = $1,
-           suspended_at = CASE WHEN $1 = 'suspended' THEN NOW() ELSE NULL END,
-           suspension_reason = CASE WHEN $1 = 'suspended' THEN $2 ELSE NULL END,
-           is_active = CASE WHEN $1 = 'active' THEN TRUE ELSE FALSE END,
-           updated_at = NOW()
-       WHERE id = $3
-       RETURNING id, status, suspended_at, suspension_reason, is_active`,
-      [status, reason || null, businessId]
+       SET is_active = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, is_active`,
+      [status === 'active', businessId]
     );
 
-    if (result.rows.length === 0) {
+    if (businessRows.length === 0) {
       return res.status(404).json({
         ok: false,
         error: 'Business not found'
       });
     }
+
+    const subscriptionStatus = status === 'active'
+      ? 'active'
+      : status === 'suspended'
+        ? 'suspended'
+        : status === 'inactive'
+          ? 'inactive'
+          : 'pending_activation';
+    const { rows: subscriptionRows } = await query(
+      `UPDATE public.subscriptions
+       SET status = $1,
+           suspended_at = CASE
+             WHEN $1 = 'suspended' THEN COALESCE(suspended_at, NOW())
+             ELSE NULL
+           END,
+           updated_at = NOW()
+       WHERE business_id = $2
+       RETURNING id, status, suspended_at`,
+      [subscriptionStatus, businessId]
+    );
 
     // Registrar en auditoría
     await query(
@@ -351,11 +366,22 @@ export const updateBusinessStatus = async (req, res) => {
       ]
     );
 
+    await Promise.all([
+      incrementCacheVersion(businessStatusVersionKey(businessId)),
+      incrementCacheVersion(navigationVersionKey(businessId)),
+      incrementCacheVersion(ownerTreeVersionKey(businessId)),
+    ]);
+
     logger.info(`[BUSINESS-STATUS] Business ${businessId} status updated to ${status} by admin ${adminId}`);
 
     res.json({
       ok: true,
-      data: result.rows[0],
+      data: {
+        ...businessRows[0],
+        status,
+        suspended_at: subscriptionRows[0]?.suspended_at || null,
+        suspension_reason: reason || null,
+      },
       message: `Business status updated to ${status}`
     });
 

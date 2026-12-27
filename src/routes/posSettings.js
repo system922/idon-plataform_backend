@@ -1,8 +1,20 @@
 import express from 'express';
 import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
+import { deleteCache, getCache, setCache } from '../utils/cacheHelper.js';
+import { requirePrintAccess } from '../middleware/requirePrintAccess.js';
 
 const router = express.Router();
+const SETTINGS_CACHE_TTL_SECONDS = 900;
+
+const settingsCacheKey = businessId => `tenant:${businessId}:settings`;
+
+function cacheSection(cachedSettings, section, response) {
+  return {
+    ...(cachedSettings && typeof cachedSettings === 'object' ? cachedSettings : {}),
+    [section]: response,
+  };
+}
 
 const rowsToObj = (rows, transform = v => v) =>
   rows.reduce((acc, { key, value }) => ({ ...acc, [key]: transform(value) }), {});
@@ -13,8 +25,22 @@ router.get('/', async (req, res) => {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
 
+    const businessId = req.businessId;
+    if (!businessId) return res.status(400).json({ error: 'Business context required' });
+
+    const cachedSettings = await getCache(settingsCacheKey(businessId));
+    if (cachedSettings?.root !== undefined) {
+      return res.json(cachedSettings.root);
+    }
+
     const { rows } = await query(`SELECT key, value FROM "${schema}".settings ORDER BY key`);
-    res.json({ data: rowsToObj(rows, v => v ?? '') });
+    const response = { data: rowsToObj(rows, v => v ?? '') };
+    await setCache(
+      settingsCacheKey(businessId),
+      cacheSection(cachedSettings, 'root', response),
+      SETTINGS_CACHE_TTL_SECONDS
+    );
+    res.json(response);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -27,22 +53,44 @@ router.get('/tax', async (req, res) => {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
 
+    const businessId = req.businessId;
+    if (!businessId) return res.status(400).json({ error: 'Business context required' });
+
+    const cachedSettings = await getCache(settingsCacheKey(businessId));
+    if (cachedSettings?.tax !== undefined) {
+      return res.json(cachedSettings.tax);
+    }
+
     const { rows } = await query(
       `SELECT key, value FROM "${schema}".settings
        WHERE key IN ('iva_rate','vat_rate','iva_percentage','tax_rate')`
     );
 
-    if (!rows.length) return res.json({ vat_rate: 0.15, iva_rate: 0.15, iva_percentage: 15 });
+    if (!rows.length) {
+      const response = { vat_rate: 0.15, iva_rate: 0.15, iva_percentage: 15 };
+      await setCache(
+        settingsCacheKey(businessId),
+        cacheSection(cachedSettings, 'tax', response),
+        SETTINGS_CACHE_TTL_SECONDS
+      );
+      return res.json(response);
+    }
 
     const s          = rowsToObj(rows, parseFloat);
     const rate       = s.iva_rate ?? s.vat_rate ?? s.tax_rate ?? 15;
     const normalized = rate > 1 ? rate / 100 : rate;
 
-    res.json({
+    const response = {
       vat_rate:       normalized,
       iva_rate:       normalized,
       iva_percentage: Math.round(normalized * 100),
-    });
+    };
+    await setCache(
+      settingsCacheKey(businessId),
+      cacheSection(cachedSettings, 'tax', response),
+      SETTINGS_CACHE_TTL_SECONDS
+    );
+    res.json(response);
   } catch {
     res.json({ vat_rate: 0.15, iva_rate: 0.15, iva_percentage: 15 });
   }
@@ -55,6 +103,14 @@ router.get('/receipt-info', async (req, res) => {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
 
+    const businessId = req.businessId;
+    if (!businessId) return res.status(400).json({ error: 'Business context required' });
+
+    const cachedSettings = await getCache(settingsCacheKey(businessId));
+    if (cachedSettings?.receiptInfo !== undefined) {
+      return res.json(cachedSettings.receiptInfo);
+    }
+
     const { rows } = await query(
       `SELECT key, value FROM "${schema}".settings
        WHERE key IN (
@@ -65,7 +121,7 @@ router.get('/receipt-info', async (req, res) => {
 
     const s = rowsToObj(rows, v => v || '');
 
-    res.json({
+    const response = {
       company_name:    s.company_name    || '',
       trade_name:      s.trade_name      || '',
       address:         s.address         || '',
@@ -77,7 +133,13 @@ router.get('/receipt-info', async (req, res) => {
       tax_rate:        parseFloat(s.tax_rate || s.iva_rate) || 15,
       currency_symbol: s.currency_symbol || '$',
       receipt_footer:  s.receipt_footer  || 'DOCUMENTO SIN VALIDEZ TRIBUTARIA',
-    });
+    };
+    await setCache(
+      settingsCacheKey(businessId),
+      cacheSection(cachedSettings, 'receiptInfo', response),
+      SETTINGS_CACHE_TTL_SECONDS
+    );
+    res.json(response);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -85,10 +147,18 @@ router.get('/receipt-info', async (req, res) => {
 
 /* ─── GET /api/settings/printers ────────────────────────────────────────── */
 /* ⚠️  DEBE ir antes de /:key - obtiene AMBAS impresoras                    */
-router.get('/printers', async (req, res) => {
+router.get('/printers', requirePrintAccess, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+
+    const businessId = req.businessId;
+    if (!businessId) return res.status(400).json({ error: 'Business context required' });
+
+    const cachedSettings = await getCache(settingsCacheKey(businessId));
+    if (cachedSettings?.printers !== undefined) {
+      return res.json(cachedSettings.printers);
+    }
 
     const { rows } = await query(
       `SELECT key, value FROM "${schema}".settings
@@ -104,7 +174,7 @@ router.get('/printers', async (req, res) => {
       }
     });
 
-    res.json({
+    const response = {
       printer_main: {
         name: printers.printer_main?.name || 'POS-58',
         width: printers.printer_main?.width || 42,
@@ -115,7 +185,13 @@ router.get('/printers', async (req, res) => {
         width: printers.printer_ticket?.width || 32,
         footer: printers.printer_ticket?.footer || '',
       },
-    });
+    };
+    await setCache(
+      settingsCacheKey(businessId),
+      cacheSection(cachedSettings, 'printers', response),
+      SETTINGS_CACHE_TTL_SECONDS
+    );
+    res.json(response);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -123,12 +199,25 @@ router.get('/printers', async (req, res) => {
 
 /* ─── GET /api/settings/:key ────────────────────────────────────────────── */
 /* ⚠️  DEBE ir DESPUÉS de las rutas específicas                             */
-router.get('/:key', async (req, res) => {
+router.get('/:key', async (req, res, next) => {
+  if (req.params.key === 'printer_main' || req.params.key === 'printer_ticket') {
+    return requirePrintAccess(req, res, next);
+  }
+  return next();
+}, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
 
     const { key } = req.params;
+    const businessId = req.businessId;
+    if (!businessId) return res.status(400).json({ error: 'Business context required' });
+
+    const cachedSettings = await getCache(settingsCacheKey(businessId));
+    const cacheSectionKey = `key:${key}`;
+    if (cachedSettings?.[cacheSectionKey] !== undefined) {
+      return res.json(cachedSettings[cacheSectionKey]);
+    }
 
     const { rows } = await query(
       `SELECT key, value FROM "${schema}".settings WHERE key = $1`,
@@ -142,9 +231,21 @@ router.get('/:key', async (req, res) => {
           printer_main: { name: 'POS-58', width: 42, footer: '' },
           printer_ticket: { name: 'POS-58', width: 32, footer: '' },
         };
-        return res.json({ key, value: defaults[key] || {} });
+        const response = { key, value: defaults[key] || {} };
+        await setCache(
+          settingsCacheKey(businessId),
+          cacheSection(cachedSettings, cacheSectionKey, response),
+          SETTINGS_CACHE_TTL_SECONDS
+        );
+        return res.json(response);
       }
-      return res.json({ key, value: null });
+      const response = { key, value: null };
+      await setCache(
+        settingsCacheKey(businessId),
+        cacheSection(cachedSettings, cacheSectionKey, response),
+        SETTINGS_CACHE_TTL_SECONDS
+      );
+      return res.json(response);
     }
 
     const { value } = rows[0];
@@ -159,17 +260,31 @@ router.get('/:key', async (req, res) => {
       }
     }
 
-    res.json({ key, value: parsedValue });
+    const response = { key, value: parsedValue };
+    await setCache(
+      settingsCacheKey(businessId),
+      cacheSection(cachedSettings, cacheSectionKey, response),
+      SETTINGS_CACHE_TTL_SECONDS
+    );
+    res.json(response);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 /* ─── PUT /api/settings/:key ────────────────────────────────────────────── */
-router.put('/:key', async (req, res) => {
+router.put('/:key', async (req, res, next) => {
+  if (req.params.key === 'printer_main' || req.params.key === 'printer_ticket') {
+    return requirePrintAccess(req, res, next);
+  }
+  return next();
+}, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+
+    const businessId = req.businessId;
+    if (!businessId) return res.status(400).json({ error: 'Business context required' });
 
     const { key } = req.params;
     const { value = '' } = req.body;
@@ -184,6 +299,7 @@ router.put('/:key', async (req, res) => {
       [key, valueToStore]
     );
 
+    await deleteCache(settingsCacheKey(businessId));
     res.json({ success: true, key, value });
   } catch (err) {
     res.status(500).json({ error: err.message });

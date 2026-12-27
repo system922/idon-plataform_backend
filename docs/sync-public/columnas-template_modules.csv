@@ -1,0 +1,6 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,template_modules,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,template_modules,template_id,uuid,uuid,YES,,NO,,NEVER
+production,template_modules,module_id,uuid,uuid,YES,,NO,,NEVER
+production,template_modules,is_required,bool,boolean,YES,false,NO,,NEVER
+production,template_modules,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

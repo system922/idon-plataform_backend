@@ -2,6 +2,7 @@
 import * as productService from '../services/productosService.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { emitToBusiness } from '../socket.js';
+import { invalidateReports } from '../utils/financialCache.js';
 
 const getSchema = (req, res) => {
   if (!req.schema && !req.user?.businessId) {
@@ -16,9 +17,34 @@ export const getAll = async (req, res) => {
     const schema = getSchema(req, res);
     if (!schema) return;
 
-    const { all, category_id } = req.query;
+    const { all, category_id, warehouse_id, branch_id } = req.query;
     const includeInactive = all === '1';
-    const products = await productService.getAll(schema, includeInactive, category_id);
+    const parsedWarehouseId = warehouse_id == null ? null : Number(warehouse_id);
+    if (warehouse_id != null &&
+        (!Number.isSafeInteger(parsedWarehouseId) || parsedWarehouseId <= 0)) {
+      return res.status(400).json({ error: 'Bodega inválida' });
+    }
+    const parsedBranchId = branch_id == null ? null : Number(branch_id);
+    if (branch_id != null &&
+        (!Number.isSafeInteger(parsedBranchId) || parsedBranchId <= 0)) {
+      return res.status(400).json({ error: 'Sucursal inválida' });
+    }
+    const contextBranchId = Number(req.branchId || req.user?.branchId);
+    if (parsedBranchId != null && Number.isSafeInteger(contextBranchId) &&
+        contextBranchId > 0 && parsedBranchId !== contextBranchId) {
+      return res.status(403).json({ error: 'Sucursal no autorizada' });
+    }
+    const effectiveBranchId = parsedBranchId ??
+      (Number.isSafeInteger(contextBranchId) && contextBranchId > 0
+        ? contextBranchId
+        : null);
+    const products = await productService.getAll(
+      schema,
+      includeInactive,
+      category_id,
+      parsedWarehouseId,
+      effectiveBranchId
+    );
 
     res.json(products);
   } catch (err) {
@@ -64,11 +90,12 @@ export const create = async (req, res) => {
     if (!productPrice) return res.status(400).json({ error: 'Precio requerido' });
 
     const product = await productService.create(schema, req.body);
+    await invalidateReports(req.businessId);
     emitToBusiness(req.user.businessId, 'data_changed', { entity: 'products', action: 'created' });
     res.status(201).json(product);
   } catch (err) {
     console.error('Error en create:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 };
 
@@ -85,11 +112,12 @@ export const update = async (req, res) => {
     }
 
     const product = await productService.update(schema, id, req.body);
+    await invalidateReports(req.businessId);
     emitToBusiness(req.user.businessId, 'data_changed', { entity: 'products', action: 'updated' });
     res.json(product);
   } catch (err) {
     console.error('Error en update:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 };
 
@@ -108,6 +136,7 @@ export const remove = async (req, res) => {
 
     // Eliminar físicamente
     await productService.remove(schema, req.params.id);
+    await invalidateReports(req.businessId);
     
     emitToBusiness(req.user.businessId, 'data_changed', { entity: 'products', action: 'deleted' });
     res.json({ success: true, message: 'Producto eliminado exitosamente' });

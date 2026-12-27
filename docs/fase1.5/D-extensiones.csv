@@ -1,0 +1,3 @@
+extname,extversion
+pg_session_jwt,0.4.0
+plpgsql,1.0

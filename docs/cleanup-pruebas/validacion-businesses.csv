@@ -1,0 +1,13 @@
+entidad,antes,despues,resultado
+"public.businesses: PRUEBAS (d2c7486f-bd94-4f81-9e50-a7fc1e659acc)",1,0,eliminado
+"public.business_users para el negocio",1,0,eliminado
+"public.business_owners para el usuario",1,0,eliminado
+"public.business_modules para el negocio",10,0,eliminado
+"public.business_features para el negocio",32,0,eliminado
+"public.subscriptions para el negocio",1,0,eliminado
+"public.subscription_line_items para la suscripcion",10,0,eliminado
+"public.migration_runs para el negocio",0,0,"no habia filas; auditoria de otros negocios preservada"
+"public.business_registration_requests relacionadas",1,0,eliminado
+"public.refresh_tokens para el usuario",1,0,eliminado
+"public.subscription_change_history para el negocio",0,0,"11 filas temporales de triggers eliminadas en la transaccion"
+"Esquema tenant_pruebas (tablas)",62,0,eliminado

@@ -1,0 +1,7 @@
+environment,table_name,is_primary,is_unique,columns
+production,businesses,true,true,id
+production,businesses,false,true,slug
+production,businesses,false,true,schema_name
+development,businesses,true,true,id
+development,businesses,false,true,slug
+development,businesses,false,true,schema_name

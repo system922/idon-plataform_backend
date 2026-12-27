@@ -4,6 +4,9 @@ import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { generateOrderNumber } from '../utils/orderNumberGenerator.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
+import { runInTransaction } from '../utils/transaction.js';
+import { validatePurchaseOrderItems } from '../services/purchaseValidation.js';
 
 const router = express.Router();
 
@@ -512,337 +515,212 @@ router.get('/products/with-recipe', authMiddleware, async (req, res) => {
 // ============================================================
 // POST /api/purchase-orders (SOLO CREA ORDEN - SIN PRECIOS)
 // ============================================================
-router.post('/', authMiddleware, async (req, res) => {
+router.post(
+    '/',
+    authMiddleware,
+    requireFeatureAction('suppliers.orders', 'create'),
+    async (req, res) => {
     try {
-        const { 
+        const {
             order_date, 
             expected_at,
             notes, 
             items,
             order_type
-        } = req.body;
-        
+        } = req.body || {};
         const schema = await getSchemaName(req);
-        const userId = req.user.id;
-        
-        if (!order_type || !['COMMERCIAL', 'MANUFACTURED'].includes(order_type)) {
-            return res.status(400).json({ 
-                error: 'order_type debe ser COMMERCIAL o MANUFACTURED' 
-            });
-        }
-        
-        if (!items || items.length === 0) {
-            return res.status(400).json({ error: 'Se requieren items para la orden' });
-        }
-        
-        // Validar items según el tipo
-        if (order_type === 'COMMERCIAL') {
-            for (const item of items) {
-                if (!item.product_id) {
-                    return res.status(400).json({ 
-                        error: 'COMMERCIAL requiere product_id' 
-                    });
+        const userId = req.user.userId || req.user.id;
+        const result = await runInTransaction(async client => {
+            const dbQuery = (text, params) => client.query(text, params);
+            await dbQuery(
+                'SELECT pg_advisory_xact_lock(hashtext($1))',
+                [`${schema}:purchase-order-number`]
+            );
+            await validatePurchaseOrderItems(dbQuery, schema, order_type, items);
+            const orderNumber = await generateOrderNumber(schema, dbQuery);
+            const orderResult = await dbQuery(`
+                INSERT INTO "${schema}".purchase_orders (
+                    order_number, order_type, order_date, expected_at,
+                    notes, created_by, status
+                ) VALUES ($1, $2, $3, $4, $5, $6, 'draft')
+                RETURNING *
+            `, [orderNumber, order_type, order_date || new Date(), expected_at, notes, userId]);
+            const order = orderResult.rows[0];
+
+            if (order_type === 'COMMERCIAL') {
+                for (const item of items) {
+                    await dbQuery(`
+                        INSERT INTO "${schema}".purchase_order_items_comm (
+                            purchase_order_id, product_id, quantity, notes
+                        ) VALUES ($1, $2, $3, $4)
+                    `, [order.id, item.product_id, item.quantity, item.notes || null]);
                 }
-                if (!item.quantity || item.quantity <= 0) {
-                    return res.status(400).json({ 
-                        error: 'Cantidad debe ser mayor a 0' 
-                    });
-                }
-            }
-        } else {
-            for (const item of items) {
-                if (!item.raw_material_id) {
-                    return res.status(400).json({ 
-                        error: 'MANUFACTURED requiere raw_material_id' 
-                    });
-                }
-                if (!item.product_id) {
-                    return res.status(400).json({ 
-                        error: 'MANUFACTURED requiere product_id (producto origen)' 
-                    });
-                }
-                if (!item.recipe_id) {
-                    return res.status(400).json({ 
-                        error: 'MANUFACTURED requiere recipe_id' 
-                    });
-                }
-                if (!item.quantity || item.quantity <= 0) {
-                    return res.status(400).json({ 
-                        error: 'Cantidad debe ser mayor a 0' 
-                    });
-                }
-                
-                const ingredientCheck = await query(`
-                    SELECT id FROM "${schema}".recipe_ingredients 
-                    WHERE recipe_id = $1 AND raw_material_id = $2
-                `, [item.recipe_id, item.raw_material_id]);
-                
-                if (ingredientCheck.rows.length === 0) {
-                    return res.status(400).json({ 
-                        error: `La materia prima ${item.raw_material_id} no pertenece a la receta ${item.recipe_id}` 
-                    });
+            } else {
+                for (const item of items) {
+                    await dbQuery(`
+                        INSERT INTO "${schema}".purchase_order_items_man (
+                            purchase_order_id, product_id, recipe_id, raw_material_id,
+                            quantity, required_quantity, notes
+                        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    `, [
+                        order.id,
+                        item.product_id,
+                        item.recipe_id,
+                        item.raw_material_id,
+                        item.quantity,
+                        item.required_quantity || item.quantity,
+                        item.notes || null
+                    ]);
                 }
             }
-        }
-        
-        const orderNumber = await generateOrderNumber(schema);
-        
-        await query('BEGIN');
-        
-        const orderResult = await query(`
-            INSERT INTO "${schema}".purchase_orders (
-                order_number,
-                order_type,
-                order_date,
-                expected_at,
-                notes,
-                created_by,
-                status
-            ) VALUES ($1, $2, $3, $4, $5, $6, 'draft')
-            RETURNING *
-        `, [orderNumber, order_type, order_date || new Date(), expected_at, notes, userId]);
-        
-        const order = orderResult.rows[0];
-        
-        // Insertar items según el tipo (SOLO producto/cantidad, SIN PRECIOS)
-        if (order_type === 'COMMERCIAL') {
-            for (const item of items) {
-                await query(`
-                    INSERT INTO "${schema}".purchase_order_items_comm (
-                        purchase_order_id,
-                        product_id,
-                        quantity,
-                        notes
-                    ) VALUES ($1, $2, $3, $4)
-                `, [
-                    order.id,
-                    item.product_id,
-                    item.quantity,
-                    item.notes || null
-                ]);
-            }
-        } else {
-            // MANUFACTURED - SOLO materia prima y cantidad
-            for (const item of items) {
-                await query(`
-                    INSERT INTO "${schema}".purchase_order_items_man (
-                        purchase_order_id,
-                        product_id,
-                        recipe_id,
-                        raw_material_id,
-                        quantity,
-                        required_quantity,
-                        notes
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-                `, [
-                    order.id,
-                    item.product_id,
-                    item.recipe_id,
-                    item.raw_material_id,
-                    item.quantity,
-                    item.required_quantity || item.quantity,
-                    item.notes || null
-                ]);
-            }
-        }
-        
-        await query('COMMIT');
-        
-        const result = await query(`
-            SELECT 
-                po.*,
-                COALESCE(
-                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_comm WHERE purchase_order_id = po.id),
-                    0
-                ) + COALESCE(
-                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_man WHERE purchase_order_id = po.id),
-                    0
-                ) as item_count
-            FROM "${schema}".purchase_orders po
-            WHERE po.id = $1
-            GROUP BY po.id
-        `, [order.id]);
-        
-        res.status(201).json(result.rows[0]);
+
+            const response = await dbQuery(`
+                SELECT po.*,
+                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_comm
+                     WHERE purchase_order_id = po.id) +
+                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_man
+                     WHERE purchase_order_id = po.id) AS item_count
+                FROM "${schema}".purchase_orders po
+                WHERE po.id = $1
+            `, [order.id]);
+            return response.rows[0];
+        });
+
+        res.status(201).json(result);
     } catch (err) {
-        await query('ROLLBACK');
         console.error('❌ Error en POST /purchase-orders:', err);
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 
 // ============================================================
 // PUT /api/purchase-orders/:id (SOLO ACTUALIZA - SIN PRECIOS)
 // ============================================================
-router.put('/:id', authMiddleware, async (req, res) => {
+router.put(
+    '/:id',
+    authMiddleware,
+    requireFeatureAction('suppliers.orders', 'update'),
+    async (req, res) => {
     try {
         const { id } = req.params;
         const { notes, items } = req.body;
-
         const schema = await getSchemaName(req);
-
-        const orderResult = await query(`
-            SELECT * FROM "${schema}".purchase_orders WHERE id = $1
-        `, [id]);
-
-        if (orderResult.rows.length === 0) {
-            return res.status(404).json({ error: 'Orden no encontrada' });
-        }
-
-        const order = orderResult.rows[0];
-
-        if (order.status !== 'draft') {
-            return res.status(400).json({ 
-                error: `No se puede editar una orden en estado "${order.status}"` 
-            });
-        }
-
         if (!items || !Array.isArray(items) || items.length === 0) {
             return res.status(400).json({ error: 'Se requieren items para la orden' });
         }
-
-        const orderType = order.order_type;
-
-        await query('BEGIN');
-
-        try {
-            await query(`
-                UPDATE "${schema}".purchase_orders
-                SET notes = $1, updated_at = CURRENT_TIMESTAMP
-                WHERE id = $2
-            `, [notes || null, id]);
+        const updatedId = await runInTransaction(async client => {
+            const dbQuery = (text, params) => client.query(text, params);
+            const orderResult = await dbQuery(`
+                SELECT * FROM "${schema}".purchase_orders WHERE id = $1 FOR UPDATE
+            `, [id]);
+            if (!orderResult.rows.length) {
+                const error = new Error('Orden no encontrada');
+                error.status = 404;
+                throw error;
+            }
+            const order = orderResult.rows[0];
+            if (order.status !== 'draft') {
+                const error = new Error(`No se puede editar una orden en estado "${order.status}"`);
+                error.status = 409;
+                throw error;
+            }
+            const orderType = order.order_type;
+            await validatePurchaseOrderItems(dbQuery, schema, orderType, items);
 
             let currentItems;
-            if (orderType === 'COMMERCIAL') {
-                currentItems = await query(`
-                    SELECT id FROM "${schema}".purchase_order_items_comm 
-                    WHERE purchase_order_id = $1
-                `, [id]);
-            } else {
-                currentItems = await query(`
-                    SELECT id FROM "${schema}".purchase_order_items_man 
-                    WHERE purchase_order_id = $1
-                `, [id]);
-            }
-
+            const itemsTable = orderType === 'COMMERCIAL'
+                ? 'purchase_order_items_comm'
+                : 'purchase_order_items_man';
+            const supplierColumn = orderType === 'COMMERCIAL' ? 'item_comm_id' : 'item_man_id';
+            currentItems = await dbQuery(`
+                SELECT id FROM "${schema}".${itemsTable}
+                WHERE purchase_order_id = $1 FOR UPDATE
+            `, [id]);
             const currentItemIds = currentItems.rows.map(row => row.id);
+            if (items.some(item => item.id && !currentItemIds.includes(item.id))) {
+                const error = new Error('Un ítem indicado no pertenece a esta orden');
+                error.status = 400;
+                throw error;
+            }
             const incomingItemIds = items.filter(item => item.id).map(item => item.id);
+            const itemsToDelete = currentItemIds.filter(itemId => !incomingItemIds.includes(itemId));
 
-            const itemsToDelete = currentItemIds.filter(
-                currentId => !incomingItemIds.includes(currentId)
-            );
-
-            if (itemsToDelete.length > 0) {
-                const tableName = orderType === 'COMMERCIAL' ? 'item_comm_id' : 'item_man_id';
-                await query(`
+            if (itemsToDelete.length) {
+                await dbQuery(`
                     DELETE FROM "${schema}".purchase_order_item_suppliers
-                    WHERE ${tableName} = ANY($1::uuid[])
+                    WHERE ${supplierColumn} = ANY($1::uuid[])
                 `, [itemsToDelete]);
-
-                const itemsTable = orderType === 'COMMERCIAL' 
-                    ? 'purchase_order_items_comm' 
-                    : 'purchase_order_items_man';
-                
-                await query(`
+                await dbQuery(`
                     DELETE FROM "${schema}".${itemsTable}
-                    WHERE id = ANY($1::uuid[])
-                    AND purchase_order_id = $2
+                    WHERE id = ANY($1::uuid[]) AND purchase_order_id = $2
                 `, [itemsToDelete, id]);
             }
 
             if (orderType === 'COMMERCIAL') {
                 for (const item of items) {
-                    if (item.id && currentItemIds.includes(item.id)) {
-                        await query(`
+                    if (item.id) {
+                        await dbQuery(`
                             UPDATE "${schema}".purchase_order_items_comm
-                            SET product_id = $1, quantity = $2, notes = $3, updated_at = CURRENT_TIMESTAMP
+                            SET product_id = $1, quantity = $2, notes = $3,
+                                updated_at = CURRENT_TIMESTAMP
                             WHERE id = $4 AND purchase_order_id = $5
-                        `, [
-                            item.product_id,
-                            item.quantity,
-                            item.notes || null,
-                            item.id,
-                            id
-                        ]);
+                        `, [item.product_id, item.quantity, item.notes || null, item.id, id]);
                     } else {
-                        await query(`
+                        await dbQuery(`
                             INSERT INTO "${schema}".purchase_order_items_comm (
                                 purchase_order_id, product_id, quantity, notes
                             ) VALUES ($1, $2, $3, $4)
-                        `, [
-                            id,
-                            item.product_id,
-                            item.quantity,
-                            item.notes || null
-                        ]);
+                        `, [id, item.product_id, item.quantity, item.notes || null]);
                     }
                 }
             } else {
-                // MANUFACTURED
                 for (const item of items) {
-                    if (item.id && currentItemIds.includes(item.id)) {
-                        await query(`
+                    if (item.id) {
+                        await dbQuery(`
                             UPDATE "${schema}".purchase_order_items_man
                             SET product_id = $1, recipe_id = $2, raw_material_id = $3,
-                                quantity = $4, required_quantity = $5, notes = $6, updated_at = CURRENT_TIMESTAMP
+                                quantity = $4, required_quantity = $5, notes = $6,
+                                updated_at = CURRENT_TIMESTAMP
                             WHERE id = $7 AND purchase_order_id = $8
                         `, [
-                            item.product_id,
-                            item.recipe_id,
-                            item.raw_material_id,
-                            item.quantity,
-                            item.required_quantity || item.quantity,
-                            item.notes || null,
-                            item.id,
-                            id
+                            item.product_id, item.recipe_id, item.raw_material_id,
+                            item.quantity, item.required_quantity || item.quantity,
+                            item.notes || null, item.id, id
                         ]);
                     } else {
-                        await query(`
+                        await dbQuery(`
                             INSERT INTO "${schema}".purchase_order_items_man (
                                 purchase_order_id, product_id, recipe_id, raw_material_id,
                                 quantity, required_quantity, notes
                             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
                         `, [
-                            id,
-                            item.product_id,
-                            item.recipe_id,
-                            item.raw_material_id,
-                            item.quantity,
-                            item.required_quantity || item.quantity,
+                            id, item.product_id, item.recipe_id, item.raw_material_id,
+                            item.quantity, item.required_quantity || item.quantity,
                             item.notes || null
                         ]);
                     }
                 }
             }
-
-            await query('COMMIT');
-
-        } catch (transactionError) {
-            await query('ROLLBACK');
-            throw transactionError;
-        }
-
+            await dbQuery(`
+                UPDATE "${schema}".purchase_orders
+                SET notes = $1, updated_at = CURRENT_TIMESTAMP
+                WHERE id = $2
+            `, [notes || null, id]);
+            return id;
+        });
         const result = await query(`
-            SELECT 
-                po.*,
-                COALESCE(
-                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_comm WHERE purchase_order_id = po.id),
-                    0
-                ) + COALESCE(
-                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_man WHERE purchase_order_id = po.id),
-                    0
-                ) as item_count
-            FROM "${schema}".purchase_orders po
-            WHERE po.id = $1
-            GROUP BY po.id
-        `, [id]);
-
+            SELECT po.*,
+                (SELECT COUNT(*) FROM "${schema}".purchase_order_items_comm
+                 WHERE purchase_order_id = po.id) +
+                (SELECT COUNT(*) FROM "${schema}".purchase_order_items_man
+                 WHERE purchase_order_id = po.id) AS item_count
+            FROM "${schema}".purchase_orders po WHERE po.id = $1
+        `, [updatedId]);
         res.json(result.rows[0]);
 
     } catch (err) {
         console.error('❌ Error en PUT /purchase-orders/:id:', err);
-        try { await query('ROLLBACK'); } catch (_) {}
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 
@@ -850,75 +728,75 @@ router.put('/:id', authMiddleware, async (req, res) => {
 // PUT /api/purchase-orders/:id/status
 // Cambiar estado de una orden
 // ============================================================
-router.put('/:id/status', authMiddleware, async (req, res) => {
+router.put(
+    '/:id/status',
+    authMiddleware,
+    requireFeatureAction('suppliers.orders', 'update'),
+    async (req, res) => {
     try {
         const { id } = req.params;
         const { status } = req.body;
         const schema = await getSchemaName(req);
         
-        const validStatuses = ['draft', 'pending', 'approved', 'received', 'cancelled'];
+        const validStatuses = ['draft', 'pending', 'approved', 'cancelled'];
         if (!validStatuses.includes(status)) {
             return res.status(400).json({ 
-                error: 'Estado no válido. Debe ser: draft, pending, approved, received o cancelled' 
+                error: 'Estado no válido. Debe ser: draft, pending, approved o cancelled'
             });
         }
-        
-        const checkResult = await query(`
-            SELECT id, status, order_number, order_type
-            FROM "${schema}".purchase_orders 
-            WHERE id = $1::uuid
-        `, [id]);
-        
-        if (checkResult.rows.length === 0) {
-            return res.status(404).json({ error: 'Orden no encontrada' });
-        }
-        
-        const currentStatus = checkResult.rows[0].status;
-        const orderNumber = checkResult.rows[0].order_number;
         
         const validTransitions = {
             'draft': ['pending', 'approved', 'cancelled'],
             'pending': ['approved', 'cancelled'],
-            'approved': ['received', 'cancelled'],
+            'approved': ['cancelled'],
             'received': [],
             'cancelled': []
         };
         
-        if (!validTransitions[currentStatus].includes(status)) {
-            return res.status(400).json({ 
-                error: `No se puede cambiar de "${currentStatus}" a "${status}" para la orden #${orderNumber}` 
-            });
-        }
-        
-        await query(`
-            UPDATE "${schema}".purchase_orders 
-            SET 
-                status = $1::text,
-                received_at = CASE WHEN $1::text = 'received' THEN CURRENT_TIMESTAMP ELSE received_at END,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = $2::uuid
-        `, [status, id]);
-        
-        const result = await query(`
-            SELECT 
-                po.*,
-                COALESCE(
-                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_comm WHERE purchase_order_id = po.id),
-                    0
-                ) + COALESCE(
-                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_man WHERE purchase_order_id = po.id),
-                    0
-                ) as item_count
-            FROM "${schema}".purchase_orders po
-            WHERE po.id = $1::uuid
-            GROUP BY po.id
-        `, [id]);
-        
-        res.json(result.rows[0]);
+        const result = await runInTransaction(async client => {
+            const dbQuery = (text, params) => client.query(text, params);
+            const checkResult = await dbQuery(`
+                SELECT id, status, order_number
+                FROM "${schema}".purchase_orders WHERE id = $1::uuid FOR UPDATE
+            `, [id]);
+            if (!checkResult.rows.length) {
+                const error = new Error('Orden no encontrada');
+                error.status = 404;
+                throw error;
+            }
+            const { currentStatus, orderNumber } = {
+                currentStatus: checkResult.rows[0].status,
+                orderNumber: checkResult.rows[0].order_number
+            };
+            if (!validTransitions[currentStatus]?.includes(status)) {
+                const error = new Error(
+                    `No se puede cambiar de "${currentStatus}" a "${status}" para la orden #${orderNumber}`
+                );
+                error.status = 409;
+                throw error;
+            }
+            await dbQuery(`
+                UPDATE "${schema}".purchase_orders
+                SET status = $1::text,
+                    received_at = CASE WHEN $1::text = 'received' THEN CURRENT_TIMESTAMP ELSE received_at END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = $2::uuid
+            `, [status, id]);
+            const response = await dbQuery(`
+                SELECT po.*,
+                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_comm
+                     WHERE purchase_order_id = po.id) +
+                    (SELECT COUNT(*) FROM "${schema}".purchase_order_items_man
+                     WHERE purchase_order_id = po.id) AS item_count
+                FROM "${schema}".purchase_orders po WHERE po.id = $1::uuid
+            `, [id]);
+            return response.rows[0];
+        });
+        res.json(result);
         
     } catch (err) {
         console.error('Error en PUT /purchase-orders/:id/status:', err);
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 
@@ -926,55 +804,57 @@ router.put('/:id/status', authMiddleware, async (req, res) => {
 // DELETE /api/purchase-orders/:orderId/items/:itemId
 // Eliminar un item de una orden
 // ============================================================
-router.delete('/:orderId/items/:itemId', authMiddleware, async (req, res) => {
+router.delete(
+    '/:orderId/items/:itemId',
+    authMiddleware,
+    requireFeatureAction('suppliers.orders', 'update'),
+    async (req, res) => {
     try {
         const { orderId, itemId } = req.params;
         const schema = await getSchemaName(req);
-
-        const orderCheck = await query(`
-            SELECT status, order_type FROM "${schema}".purchase_orders WHERE id = $1
-        `, [orderId]);
-
-        if (orderCheck.rows.length === 0) {
-            return res.status(404).json({ error: 'Orden no encontrada' });
-        }
-
-        if (orderCheck.rows[0].status !== 'draft') {
-            return res.status(400).json({ 
-                error: 'Solo se pueden eliminar items de órdenes en estado "Borrador"' 
-            });
-        }
-
-        const orderType = orderCheck.rows[0].order_type;
-        const tableName = orderType === 'COMMERCIAL' 
-            ? 'purchase_order_items_comm' 
-            : 'purchase_order_items_man';
-
-        const itemCheck = await query(`
-            SELECT id FROM "${schema}".${tableName}
-            WHERE id = $1::uuid AND purchase_order_id = $2::uuid
-        `, [itemId, orderId]);
-
-        if (itemCheck.rows.length === 0) {
-            return res.status(404).json({ error: 'Item no encontrado en esta orden' });
-        }
-
-        const supplierColumn = orderType === 'COMMERCIAL' ? 'item_comm_id' : 'item_man_id';
-        await query(`
-            DELETE FROM "${schema}".purchase_order_item_suppliers
-            WHERE ${supplierColumn} = $1::uuid
-        `, [itemId]);
-
-        await query(`
-            DELETE FROM "${schema}".${tableName}
-            WHERE id = $1::uuid AND purchase_order_id = $2::uuid
-        `, [itemId, orderId]);
-
+        await runInTransaction(async client => {
+            const dbQuery = (text, params) => client.query(text, params);
+            const orderCheck = await dbQuery(`
+                SELECT status, order_type FROM "${schema}".purchase_orders
+                WHERE id = $1 FOR UPDATE
+            `, [orderId]);
+            if (!orderCheck.rows.length) {
+                const error = new Error('Orden no encontrada');
+                error.status = 404;
+                throw error;
+            }
+            if (orderCheck.rows[0].status !== 'draft') {
+                const error = new Error('Solo se pueden eliminar items de órdenes en estado "Borrador"');
+                error.status = 409;
+                throw error;
+            }
+            const orderType = orderCheck.rows[0].order_type;
+            const tableName = orderType === 'COMMERCIAL'
+                ? 'purchase_order_items_comm'
+                : 'purchase_order_items_man';
+            const supplierColumn = orderType === 'COMMERCIAL' ? 'item_comm_id' : 'item_man_id';
+            const itemCheck = await dbQuery(`
+                SELECT id FROM "${schema}".${tableName}
+                WHERE id = $1::uuid AND purchase_order_id = $2::uuid FOR UPDATE
+            `, [itemId, orderId]);
+            if (!itemCheck.rows.length) {
+                const error = new Error('Item no encontrado en esta orden');
+                error.status = 404;
+                throw error;
+            }
+            await dbQuery(`
+                DELETE FROM "${schema}".purchase_order_item_suppliers
+                WHERE ${supplierColumn} = $1::uuid
+            `, [itemId]);
+            await dbQuery(`
+                DELETE FROM "${schema}".${tableName}
+                WHERE id = $1::uuid AND purchase_order_id = $2::uuid
+            `, [itemId, orderId]);
+        });
         res.json({ success: true, message: 'Item eliminado correctamente' });
-
     } catch (err) {
         console.error('Error en DELETE /purchase-orders/:orderId/items/:itemId:', err);
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 
@@ -982,40 +862,40 @@ router.delete('/:orderId/items/:itemId', authMiddleware, async (req, res) => {
 // DELETE /api/purchase-orders/:id
 // Eliminar una orden (solo si está en draft)
 // ============================================================
-router.delete('/:id', authMiddleware, async (req, res) => {
+router.delete(
+    '/:id',
+    authMiddleware,
+    requireFeatureAction('suppliers.orders', 'delete'),
+    async (req, res) => {
     try {
         const { id } = req.params;
         const schema = await getSchemaName(req);
-        
-        const checkResult = await query(`
-            SELECT status, order_type FROM "${schema}".purchase_orders WHERE id = $1
-        `, [id]);
-        
-        if (checkResult.rows.length === 0) {
-            return res.status(404).json({ error: 'Orden no encontrada' });
-        }
-        
-        if (checkResult.rows[0].status !== 'draft') {
-            return res.status(400).json({ error: 'Solo se pueden eliminar órdenes en borrador' });
-        }
-        
-        const orderType = checkResult.rows[0].order_type;
-        const tableName = orderType === 'COMMERCIAL' 
-            ? 'purchase_order_items_comm' 
-            : 'purchase_order_items_man';
-        
-        await query(`
-            DELETE FROM "${schema}".${tableName} WHERE purchase_order_id = $1
-        `, [id]);
-        
-        await query(`
-            DELETE FROM "${schema}".purchase_orders WHERE id = $1
-        `, [id]);
-        
+        await runInTransaction(async client => {
+            const dbQuery = (text, params) => client.query(text, params);
+            const checkResult = await dbQuery(`
+                SELECT status, order_type FROM "${schema}".purchase_orders
+                WHERE id = $1 FOR UPDATE
+            `, [id]);
+            if (!checkResult.rows.length) {
+                const error = new Error('Orden no encontrada');
+                error.status = 404;
+                throw error;
+            }
+            if (checkResult.rows[0].status !== 'draft') {
+                const error = new Error('Solo se pueden eliminar órdenes en borrador');
+                error.status = 409;
+                throw error;
+            }
+            const tableName = checkResult.rows[0].order_type === 'COMMERCIAL'
+                ? 'purchase_order_items_comm'
+                : 'purchase_order_items_man';
+            await dbQuery(`DELETE FROM "${schema}".${tableName} WHERE purchase_order_id = $1`, [id]);
+            await dbQuery(`DELETE FROM "${schema}".purchase_orders WHERE id = $1`, [id]);
+        });
         res.json({ success: true, message: 'Orden eliminada correctamente' });
     } catch (err) {
         console.error('Error en DELETE /purchase-orders/:id:', err);
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 

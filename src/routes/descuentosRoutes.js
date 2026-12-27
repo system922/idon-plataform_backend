@@ -192,8 +192,7 @@ router.post('/discounts', authMiddleware, async (req, res) => {
     const businessId = req.user?.businessId;
     if (businessId) {
       emitToBusiness(businessId, 'discount_created', {
-        discount: insertRes.rows[0],
-        schema,
+        id: insertRes.rows[0].id,
       });
     }
 
@@ -276,8 +275,7 @@ router.put('/discounts/:id', authMiddleware, async (req, res) => {
     const businessId = req.user?.businessId;
     if (businessId) {
       emitToBusiness(businessId, 'discount_updated', {
-        discount: updateRes.rows[0],
-        schema,
+        id: updateRes.rows[0].id,
       });
     }
 
@@ -341,8 +339,6 @@ router.delete('/discounts/:id', authMiddleware, async (req, res) => {
     if (businessId) {
       emitToBusiness(businessId, 'discount_deleted', {
         id,
-        hard_delete: hard_delete === 'true',
-        schema,
       });
     }
 

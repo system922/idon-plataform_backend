@@ -1,0 +1,807 @@
+﻿table_name,column_name,diff_type,provisioner_declaration,target_data_type,target_udt_name,target_is_nullable,target_default,details
+accounts_payable,branch_id,missing_in_tenant,INTEGER,,,,,Provisioner declaration absent from current table
+accounts_receivable,amount,definition_differs,"NUMERIC(12,2) NOT NULL DEFAULT 0",numeric,numeric,NO,0,"precision/scale (12,2) != (10,2)"
+accounts_receivable,paid_amount,definition_differs,"NUMERIC(12,2) NOT NULL DEFAULT 0",numeric,numeric,YES,0,"precision/scale (12,2) != (10,2) | nullability NO != YES"
+accounts_receivable,balance,definition_differs,"NUMERIC(12,2) NOT NULL DEFAULT 0",numeric,numeric,YES,0,"precision/scale (12,2) != (10,2) | nullability NO != YES"
+accounts_receivable,status,definition_differs,VARCHAR(20) NOT NULL DEFAULT 'pending',character varying,varchar,YES,'pending'::character varying,nullability NO != YES
+accounts_receivable,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+accounts_receivable,emission_point_id,missing_in_tenant,INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+accounts_receivable,session_id,missing_in_tenant,UUID REFERENCES %I.cash_register_sessions(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+accounts_receivable,source_type,missing_in_tenant,VARCHAR(40),,,,,Provisioner declaration absent from current table
+accounts_receivable,source_id,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+accounts_receivable,created_at,definition_differs,TIMESTAMPTZ NOT NULL DEFAULT NOW(),timestamp with time zone,timestamptz,YES,now(),nullability NO != YES
+accounts_receivable,updated_at,definition_differs,TIMESTAMPTZ NOT NULL DEFAULT NOW(),timestamp with time zone,timestamptz,YES,now(),nullability NO != YES
+audit_logs,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+cash_register_closing,closing_user_id,definition_differs,UUID NOT NULL,character varying,varchar,NO,,type uuid != character varying/varchar
+cash_register_closing,journey_id,missing_in_tenant,UUID REFERENCES %I.cash_register_journals(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+cash_register_closing,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+cash_register_closing,emission_point_id,missing_in_tenant,INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+cash_register_openings,user_id,definition_differs,UUID NOT NULL,character varying,varchar,NO,,type uuid != character varying/varchar
+cash_register_openings,journey_id,missing_in_tenant,UUID REFERENCES %I.cash_register_journals(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+cash_register_openings,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+cash_register_openings,emission_point_id,missing_in_tenant,INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+credit_notes,invoice_snapshot,missing_in_tenant,JSONB,,,,,Provisioner declaration absent from current table
+credit_notes,fiscal_snapshot,missing_in_tenant,JSONB,,,,,Provisioner declaration absent from current table
+credit_notes,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+credit_notes,emission_point_id,missing_in_tenant,INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+einvoices,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+einvoices,emission_point_id,missing_in_tenant,INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+expenses,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+inventory_movements,quantity,definition_differs,"NUMERIC(14,3) NOT NULL",integer,int4,NO,,"type numeric != integer/int4 | precision/scale (14,3) != (32,0)"
+inventory_movements,reference_type,missing_in_tenant,TEXT,,,,,Provisioner declaration absent from current table
+inventory_movements,warehouse_id,missing_in_tenant,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner declaration absent from current table
+inventory_physical,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+inventory_physical,warehouse_id,missing_in_tenant,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner declaration absent from current table
+inventory_physical_items,system_stock,definition_differs,"NUMERIC(14,3) NOT NULL",integer,int4,NO,,"type numeric != integer/int4 | precision/scale (14,3) != (32,0)"
+inventory_physical_items,counted_stock,definition_differs,"NUMERIC(14,3)",integer,int4,YES,,"type numeric != integer/int4 | precision/scale (14,3) != (32,0)"
+inventory_physical_items,difference,definition_differs,"NUMERIC(14,3)",integer,int4,YES,,"type numeric != integer/int4 | precision/scale (14,3) != (32,0)"
+pos_discounts,reward_product_id,missing_in_tenant,UUID REFERENCES %I.products(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+pos_discounts,free_quantity,missing_in_tenant,INT NOT NULL DEFAULT 1,,,,,Provisioner declaration absent from current table
+pos_orders,customer_document_number,missing_in_tenant,VARCHAR(20),,,,,Provisioner declaration absent from current table
+pos_orders,customer_email,missing_in_tenant,VARCHAR(255),,,,,Provisioner declaration absent from current table
+pos_orders,collaborator_id,missing_in_tenant,UUID REFERENCES %I.employees(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+pos_orders,branch_id,missing_in_tenant,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+pos_orders,emission_point_id,missing_in_tenant,INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+pos_orders,session_id,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+pos_orders,journey_id,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+pos_orders,print_status,missing_in_tenant,"VARCHAR(20) NOT NULL DEFAULT 'pending' CONSTRAINT pos_orders_print_status_check CHECK (print_status IN ( 'pending', 'claimed', 'printing', 'printed', 'failed', 'retry_pending', 'ambiguous' ))",,,,,Provisioner declaration absent from current table
+pos_orders,print_consumer_id,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+pos_orders,print_claim_token,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+pos_orders,print_claimed_at,missing_in_tenant,TIMESTAMPTZ,,,,,Provisioner declaration absent from current table
+pos_orders,print_claim_expires_at,missing_in_tenant,TIMESTAMPTZ,,,,,Provisioner declaration absent from current table
+pos_orders,print_printing_at,missing_in_tenant,TIMESTAMPTZ,,,,,Provisioner declaration absent from current table
+pos_orders,print_failed_at,missing_in_tenant,TIMESTAMPTZ,,,,,Provisioner declaration absent from current table
+pos_orders,print_retry_count,missing_in_tenant,INTEGER NOT NULL DEFAULT 0 CONSTRAINT pos_orders_print_retry_count_check CHECK (print_retry_count >= 0),,,,,Provisioner declaration absent from current table
+pos_orders,print_last_error,missing_in_tenant,TEXT,,,,,Provisioner declaration absent from current table
+pos_orders,print_attempt_id,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+pos_payments,session_id,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+products,stock,definition_differs,"NUMERIC(14,3) DEFAULT 0",integer,int4,YES,0,"type numeric != integer/int4 | precision/scale (14,3) != (32,0)"
+raw_material_movements,created_by,missing_in_tenant,UUID,,,,,Provisioner declaration absent from current table
+raw_material_movements,warehouse_id,missing_in_tenant,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner declaration absent from current table
+raw_material_movements,unit_cost,missing_in_tenant,"NUMERIC(14,4)",,,,,Provisioner declaration absent from current table
+raw_materials,stock,definition_differs,"NUMERIC(14,3) NOT NULL DEFAULT 0",numeric,numeric,NO,0,"precision/scale (14,3) != (12,3)"
+raw_materials,unit_cost,definition_differs,"NUMERIC(14,4) NOT NULL DEFAULT 0",numeric,numeric,NO,0,"precision/scale (14,4) != (12,2)"
+receivable_payments,session_id,missing_in_tenant,UUID REFERENCES %I.cash_register_sessions(id) ON DELETE SET NULL,,,,,Provisioner declaration absent from current table
+recipe_ingredients,unit_cost,definition_differs,"NUMERIC(14,4)",numeric,numeric,YES,,"precision/scale (14,4) != (12,2)"
+recipe_ingredients,total_cost,definition_differs,"NUMERIC(14,4)",numeric,numeric,YES,,"precision/scale (14,4) != (12,2)"
+recipes,yield_qty,definition_differs,"NUMERIC(12,3) DEFAULT 1",numeric,numeric,YES,1,"precision/scale (12,3) != (10,2)"
+recipes,total_cost,definition_differs,"NUMERIC(14,4) DEFAULT 0",numeric,numeric,YES,0,"precision/scale (14,4) != (12,2)"
+appointments,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,service_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.services(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,customer_id,table_absent_conditionally,UUID REFERENCES %I.customers(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,customer_name,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,scheduled_for,table_absent_conditionally,TIMESTAMP NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'scheduled',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+appointments,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,employee_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.employees(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,type,table_absent_conditionally,VARCHAR(20) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,event_time,table_absent_conditionally,TIMESTAMP NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,method,table_absent_conditionally,VARCHAR(30),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,location,table_absent_conditionally,VARCHAR(100),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,device_info,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+attendance_records,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,code,table_absent_conditionally,VARCHAR(20) NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,name,table_absent_conditionally,VARCHAR(150) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,address,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,phone,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,sri_establishment_code,table_absent_conditionally,VARCHAR(3),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,active,table_absent_conditionally,BOOLEAN NOT NULL DEFAULT TRUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+branches,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,journal_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.cash_register_journals(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,closing_id,table_absent_conditionally,INTEGER REFERENCES %I.cash_register_closing(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,session_id,table_absent_conditionally,UUID REFERENCES %I.cash_register_sessions(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,emission_point_id,table_absent_conditionally,INTEGER REFERENCES %I.emission_points(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,opened_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,status,table_absent_conditionally,"VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'closed', 'failed', 'excluded'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,closing_snapshot,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,completed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journal_participants,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,journey_date,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,status,table_absent_conditionally,"VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'completed', 'failed'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,roster,table_absent_conditionally,JSONB NOT NULL DEFAULT '[]'::jsonb,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,snapshot,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,idempotency_key,table_absent_conditionally,VARCHAR(100),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,started_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,completed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,failed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,error_message,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_journals,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,journey_id,table_absent_conditionally,UUID REFERENCES %I.cash_register_journals(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,emission_point_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.emission_points(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,opened_by,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,status,table_absent_conditionally,"VARCHAR(20) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,opening_amount,table_absent_conditionally,"NUMERIC(14,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,opening_note,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,opened_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,closed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,closing_amount,table_absent_conditionally,"NUMERIC(14,2)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+cash_register_sessions,closing_note,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,credit_note_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.credit_notes(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,receivable_id,table_absent_conditionally,INTEGER REFERENCES %I.accounts_receivable(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,amount,table_absent_conditionally,"NUMERIC(12,2) NOT NULL CHECK (amount > 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,status,table_absent_conditionally,"VARCHAR(20) NOT NULL DEFAULT 'applied' CHECK (status IN ('applied', 'reversed'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,idempotency_key,table_absent_conditionally,VARCHAR(100) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,invoice_snapshot,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,fiscal_snapshot,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_applications,reversed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_balances,customer_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_balances,customer_ruc,table_absent_conditionally,VARCHAR(20),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_balances,balance,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (balance >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+credit_note_balances,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,invoice_id,table_absent_conditionally,UUID REFERENCES %I.einvoices(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,reference_invoice,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,debit_note_number,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,reason,table_absent_conditionally,TEXT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,additional_value,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,interest_value,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,subtotal,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,iva_amount,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,total,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,customer_name,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,customer_ruc,table_absent_conditionally,VARCHAR(20),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,customer_email,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pendiente',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,access_key,table_absent_conditionally,VARCHAR(60),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,auth_number,table_absent_conditionally,VARCHAR(60),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,signed_xml,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,sri_message,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,sri_json,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,emission_date,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+debit_notes,updated_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,order_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.pos_orders(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,customer_id,table_absent_conditionally,UUID REFERENCES %I.customers(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,address,table_absent_conditionally,TEXT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,driver_id,table_absent_conditionally,UUID REFERENCES %I.users(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'generated',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,estimated_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,delivered_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_orders,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,driver_id,table_absent_conditionally,UUID REFERENCES %I.users(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,date,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,start_point,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,end_point,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'planned',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+delivery_routes,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+dining_tables,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+dining_tables,table_number,table_absent_conditionally,INT NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+dining_tables,seats,table_absent_conditionally,INT DEFAULT 4,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+dining_tables,location,table_absent_conditionally,VARCHAR(100),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+dining_tables,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'available',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+dining_tables,current_order_id,table_absent_conditionally,UUID REFERENCES %I.pos_orders(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+dining_tables,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,order_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.ecommerce_orders(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,product_id,table_absent_conditionally,UUID REFERENCES %I.products(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,product_name,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,quantity,table_absent_conditionally,INT NOT NULL DEFAULT 1,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,unit_price,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,line_total,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_order_items,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,order_number,table_absent_conditionally,VARCHAR(50) NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,customer_id,table_absent_conditionally,UUID REFERENCES %I.customers(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pending',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,subtotal,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,tax_amount,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,total,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,shipping_address,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+ecommerce_orders,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_remissions,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_remissions,invoice_id,table_absent_conditionally,UUID REFERENCES %I.einvoices(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_remissions,number,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_remissions,emission_date,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_remissions,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pendiente',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_remissions,data,table_absent_conditionally,JSONB DEFAULT '{}'::jsonb,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_remissions,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_reports,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_reports,report_type,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_reports,generated_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_reports,params,table_absent_conditionally,JSONB DEFAULT '{}'::jsonb,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_reports,payload,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,number,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,emission_date,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,supplier_name,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,supplier_ruc,table_absent_conditionally,VARCHAR(20),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,invoice_ref,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,base_imponible,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,total_retenido,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,detalles,table_absent_conditionally,JSONB DEFAULT '[]'::jsonb,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pendiente',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_retentions,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,invoice_id,table_absent_conditionally,UUID REFERENCES %I.einvoices(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,invoice_number,table_absent_conditionally,VARCHAR(50) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,customer_name,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,customer_ruc,table_absent_conditionally,VARCHAR(20),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,reason,table_absent_conditionally,TEXT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,total,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,void_date,table_absent_conditionally,DATE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pendiente',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+einvoice_voids,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,template_id,table_absent_conditionally,INTEGER,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,recipient,table_absent_conditionally,VARCHAR(500),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,recipients,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,subject,table_absent_conditionally,VARCHAR(500),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,type,table_absent_conditionally,VARCHAR(20) DEFAULT 'single',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pending',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,sent_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,error_message,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,invoice_id,table_absent_conditionally,INTEGER,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,invoice_number,table_absent_conditionally,VARCHAR(100),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,recipient_count,table_absent_conditionally,INTEGER,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_logs,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,name,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,subject,table_absent_conditionally,VARCHAR(500) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,body,table_absent_conditionally,TEXT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,category,table_absent_conditionally,VARCHAR(50) DEFAULT 'general',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,is_active,table_absent_conditionally,BOOLEAN DEFAULT true,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+email_templates,updated_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,code,table_absent_conditionally,VARCHAR(3) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,description,table_absent_conditionally,VARCHAR(150),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,sri_environment,table_absent_conditionally,VARCHAR(2) NOT NULL DEFAULT '1',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,is_default,table_absent_conditionally,BOOLEAN NOT NULL DEFAULT FALSE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,active,table_absent_conditionally,BOOLEAN NOT NULL DEFAULT TRUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+emission_points,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_branch_assignments,employee_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.employees(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_branch_assignments,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_branch_assignments,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,employee_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.employees(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,leave_type,table_absent_conditionally,VARCHAR(30) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,start_date,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,end_date,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pending',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_leaves,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payroll_details,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payroll_details,payroll_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.employee_payrolls(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payroll_details,concept,table_absent_conditionally,VARCHAR(100) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payroll_details,type,table_absent_conditionally,VARCHAR(20) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payroll_details,amount,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payroll_details,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payroll_details,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,employee_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.employees(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,period_start,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,period_end,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,payment_date,table_absent_conditionally,DATE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,base_salary,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,total_hours,table_absent_conditionally,"NUMERIC(10,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,extra_hours,table_absent_conditionally,"NUMERIC(10,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,bonuses,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,deductions,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,gross_salary,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,net_salary,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pending',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_payrolls,payment_type,table_absent_conditionally,VARCHAR(20) DEFAULT 'hourly',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,employee_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.employees(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,branch_id,table_absent_conditionally,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,schedule_date,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,shift_start,table_absent_conditionally,TIME NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,shift_end,table_absent_conditionally,TIME NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,type,table_absent_conditionally,VARCHAR(30),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+employee_schedules,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,product_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.products(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,purchase_receipt_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,purchase_order_item_comm_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,transfer_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,transfer_item_id,table_absent_conditionally,BIGINT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,production_batch_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,source_fifo_lot_id,table_absent_conditionally,UUID REFERENCES %I.fifo_lots(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,quantity,table_absent_conditionally,"NUMERIC(14,3) NOT NULL CHECK (quantity > 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,remaining_quantity,table_absent_conditionally,"NUMERIC(14,3) NOT NULL CHECK (remaining_quantity >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,unit_cost,table_absent_conditionally,"NUMERIC(14,4) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,purchase_date,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,is_active,table_absent_conditionally,BOOLEAN DEFAULT TRUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+fifo_lots,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP %s,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,order_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.pos_orders(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,status,table_absent_conditionally,VARCHAR(20) NOT NULL DEFAULT 'pending',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,priority,table_absent_conditionally,INT DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,started_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,finished_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+kitchen_tasks,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+loyalty_points,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+loyalty_points,customer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.customers(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+loyalty_points,points,table_absent_conditionally,INT NOT NULL DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+loyalty_points,type,table_absent_conditionally,VARCHAR(20) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+loyalty_points,reference_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+loyalty_points,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+loyalty_points,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,user_id,table_absent_conditionally,UUID REFERENCES %I.users(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,type,table_absent_conditionally,VARCHAR(50) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,title,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,content,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,is_read,table_absent_conditionally,BOOLEAN DEFAULT false,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,sent_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+notifications,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,order_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.pos_orders(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,consumer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.print_consumers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,claim_token,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,state,table_absent_conditionally,VARCHAR(20) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,attempt_number,table_absent_conditionally,INTEGER NOT NULL DEFAULT 1,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,claimed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,printing_started_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,confirmed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,failed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,expires_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,error_message,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_attempts,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,user_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,name,table_absent_conditionally,VARCHAR(120) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,emission_point_ids,table_absent_conditionally,INTEGER[] NOT NULL DEFAULT '{}',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,active,table_absent_conditionally,BOOLEAN NOT NULL DEFAULT TRUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,revoked_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_consumers,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,order_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.pos_orders(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,original_attempt_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.print_attempts(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,resolved_by_user_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,decision,table_absent_conditionally,VARCHAR(20) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,reason,table_absent_conditionally,TEXT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,new_attempt_id,table_absent_conditionally,UUID REFERENCES %I.print_attempts(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+print_resolutions,resolved_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_stock,id,table_absent_conditionally,BIGSERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_stock,product_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.products(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_stock,branch_id,table_absent_conditionally,INTEGER REFERENCES %I.branches(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_stock,warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_stock,quantity,table_absent_conditionally,"NUMERIC(14,3) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_stock,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,product_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,supplier_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,last_unit_cost,table_absent_conditionally,"NUMERIC(12,2)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,last_order_date,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,total_orders,table_absent_conditionally,INTEGER DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+product_supplier_history,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batch_items,id,table_absent_conditionally,BIGSERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batch_items,production_batch_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.production_batches(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batch_items,raw_material_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.raw_materials(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batch_items,source_recipe_id,table_absent_conditionally,UUID REFERENCES %I.recipes(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batch_items,quantity,table_absent_conditionally,"NUMERIC(14,3) NOT NULL CHECK (quantity > 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batch_items,unit_cost,table_absent_conditionally,"NUMERIC(14,4) NOT NULL CHECK (unit_cost >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batch_items,total_cost,table_absent_conditionally,"NUMERIC(14,4) NOT NULL CHECK (total_cost >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,id,table_absent_conditionally,UUID PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,batch_number,table_absent_conditionally,VARCHAR(50) NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,product_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.products(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,recipe_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.recipes(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,warehouse_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,quantity,table_absent_conditionally,"NUMERIC(14,3) NOT NULL CHECK (quantity > 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,unit_cost,table_absent_conditionally,"NUMERIC(14,4) NOT NULL CHECK (unit_cost >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,total_cost,table_absent_conditionally,"NUMERIC(14,4) NOT NULL CHECK (total_cost >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,status,table_absent_conditionally,VARCHAR(20) NOT NULL DEFAULT 'completed' CHECK (status = 'completed'),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+production_batches,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,purchase_order_item_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,supplier_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,item_comm_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,item_man_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,quantity,table_absent_conditionally,"NUMERIC(12,3) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,unit_cost,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,line_total,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,received_qty,table_absent_conditionally,"NUMERIC(12,3) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_item_suppliers,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,id,table_absent_conditionally,UUID DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,purchase_order_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,product_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,quantity,table_absent_conditionally,INTEGER NOT NULL DEFAULT 1,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,received_qty,table_absent_conditionally,INTEGER DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_comm,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,id,table_absent_conditionally,UUID DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,purchase_order_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,product_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,recipe_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,raw_material_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,quantity,table_absent_conditionally,"NUMERIC(12, 3) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,required_quantity,table_absent_conditionally,"NUMERIC(12, 3) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,received_qty,table_absent_conditionally,"NUMERIC(12, 3) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_order_items_man,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,order_number,table_absent_conditionally,VARCHAR(50) UNIQUE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,order_type,table_absent_conditionally,VARCHAR(20) NOT NULL DEFAULT 'COMMERCIAL',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'draft',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,order_date,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,expected_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,received_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_orders,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,receipt_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,purchase_order_item_comm_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,purchase_order_item_man_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,purchase_order_item_supplier_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,product_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,product_name,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,quantity,table_absent_conditionally,"NUMERIC(12, 3) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,unit_cost,table_absent_conditionally,"NUMERIC(12, 2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,line_total,table_absent_conditionally,"NUMERIC(12, 2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,receipt_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,purchase_order_item_comm_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,product_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,product_name,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,quantity,table_absent_conditionally,INTEGER NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,unit_cost,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,line_total,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,purchase_order_item_supplier_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_comm,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,receipt_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,purchase_order_item_man_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,raw_material_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,raw_material_name,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,quantity,table_absent_conditionally,"NUMERIC(12,3) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,unit_cost,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,line_total,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,purchase_order_item_supplier_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_items_man,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_requests,request_key,table_absent_conditionally,VARCHAR(100) PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_requests,purchase_order_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.purchase_orders(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_requests,payload_hash,table_absent_conditionally,VARCHAR(64) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_requests,response,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_requests,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipt_requests,completed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,receipt_number,table_absent_conditionally,VARCHAR(50) UNIQUE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,purchase_order_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,supplier_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,receipt_date,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'draft',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,total,table_absent_conditionally,"NUMERIC(12,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,payment_method,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,payment_reference,table_absent_conditionally,VARCHAR(100),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,paid_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+purchase_receipts,destination_warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,title,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,body,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,icon,table_absent_conditionally,VARCHAR(500),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,url,table_absent_conditionally,VARCHAR(500),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,sent_count,table_absent_conditionally,INTEGER DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,failed_count,table_absent_conditionally,INTEGER DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_notifications_history,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_subscriptions,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_subscriptions,endpoint,table_absent_conditionally,TEXT NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_subscriptions,p256dh,table_absent_conditionally,VARCHAR(500) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_subscriptions,auth,table_absent_conditionally,VARCHAR(500) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_subscriptions,user_agent,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_subscriptions,user_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+push_subscriptions,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_stock,id,table_absent_conditionally,BIGSERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_stock,raw_material_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.raw_materials(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_stock,warehouse_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_stock,quantity,table_absent_conditionally,"NUMERIC(14,3) NOT NULL DEFAULT 0 CHECK (quantity >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_stock,average_unit_cost,table_absent_conditionally,"NUMERIC(14,4) NOT NULL DEFAULT 0 CHECK (average_unit_cost >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_stock,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_stock,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,raw_material_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,supplier_id,table_absent_conditionally,UUID NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,last_unit_cost,table_absent_conditionally,"NUMERIC(12,2)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,last_order_date,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,total_orders,table_absent_conditionally,INTEGER DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+raw_material_supplier_history,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,credit_note_id,table_absent_conditionally,INTEGER REFERENCES %I.credit_notes(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,receivable_id,table_absent_conditionally,INTEGER REFERENCES %I.accounts_receivable(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,amount,table_absent_conditionally,"NUMERIC(12,2) NOT NULL CHECK (amount > 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,origin,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,method,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,evidence,table_absent_conditionally,JSONB,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,status,table_absent_conditionally,"VARCHAR(20) NOT NULL DEFAULT 'solicitado' CHECK (status IN ('solicitado', 'aprobado', 'procesando', 'confirmado', 'fallido'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,requested_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,approved_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,executed_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,idempotency_key,table_absent_conditionally,VARCHAR(100) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,external_reference,table_absent_conditionally,VARCHAR(200),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,processed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,confirmed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,failed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+refund_requests,failure_reason,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,customer_id,table_absent_conditionally,UUID REFERENCES %I.customers(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,customer_name,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,party_size,table_absent_conditionally,INT NOT NULL DEFAULT 1,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,reservation_time,table_absent_conditionally,TIMESTAMP NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,table_id,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'scheduled',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+reservations,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_session_orders,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_session_orders,session_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.retail_sessions(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_session_orders,order_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.pos_orders(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_session_orders,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,cashier_id,table_absent_conditionally,UUID REFERENCES %I.users(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,cashier_name,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,opening_amount,table_absent_conditionally,"NUMERIC(14,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,closing_amount,table_absent_conditionally,"NUMERIC(14,2)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,cash_sales,table_absent_conditionally,"NUMERIC(14,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,card_sales,table_absent_conditionally,"NUMERIC(14,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,transfer_sales,table_absent_conditionally,"NUMERIC(14,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,total_sales,table_absent_conditionally,"NUMERIC(14,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,orders_count,table_absent_conditionally,INT DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,items_sold,table_absent_conditionally,INT DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,discounts_total,table_absent_conditionally,"NUMERIC(14,2) DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'open',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,opened_at,table_absent_conditionally,TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,closed_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_sessions,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,id,table_absent_conditionally,INT PRIMARY KEY DEFAULT 1,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,barcode_scan_enabled,table_absent_conditionally,BOOLEAN DEFAULT true,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,show_stock_in_pos,table_absent_conditionally,BOOLEAN DEFAULT true,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,require_customer_on_sale,table_absent_conditionally,BOOLEAN DEFAULT false,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,auto_open_cash_drawer,table_absent_conditionally,BOOLEAN DEFAULT true,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,default_payment_method,table_absent_conditionally,VARCHAR(50) DEFAULT 'cash',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,price_display_mode,table_absent_conditionally,VARCHAR(20) DEFAULT 'with_tax',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,low_stock_threshold,table_absent_conditionally,INT DEFAULT 5,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,allow_negative_stock,table_absent_conditionally,BOOLEAN DEFAULT false,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+retail_settings,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,title,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,message,table_absent_conditionally,TEXT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,type,table_absent_conditionally,VARCHAR(50) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,schedule_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,sent_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'pending',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,error,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+scheduled_notifications,created_at,table_absent_conditionally,TIMESTAMPTZ DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,queue_type,table_absent_conditionally,VARCHAR(50) NOT NULL DEFAULT 'general',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,ticket_num,table_absent_conditionally,INT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,customer_id,table_absent_conditionally,UUID REFERENCES %I.customers(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,status,table_absent_conditionally,VARCHAR(20) DEFAULT 'waiting',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,called_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,served_at,table_absent_conditionally,TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+service_queue,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+services,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+services,name,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+services,description,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+services,price,table_absent_conditionally,"NUMERIC(12,2) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+services,duration_minutes,table_absent_conditionally,INT DEFAULT 30,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+services,is_active,table_absent_conditionally,BOOLEAN DEFAULT true,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+services,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+sri_sequences,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+sri_sequences,emission_point_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.emission_points(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+sri_sequences,document_type,table_absent_conditionally,VARCHAR(2) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+sri_sequences,current_sequence,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+sri_sequences,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+sri_sequences,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfer_items,id,table_absent_conditionally,BIGSERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfer_items,transfer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.stock_transfers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfer_items,product_id,table_absent_conditionally,UUID REFERENCES %I.products(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfer_items,raw_material_id,table_absent_conditionally,UUID REFERENCES %I.raw_materials(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfer_items,quantity,table_absent_conditionally,"NUMERIC(14,3) NOT NULL CHECK (quantity > 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfer_items,unit_cost,table_absent_conditionally,"NUMERIC(14,4) NOT NULL DEFAULT 0 CHECK (unit_cost >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfer_items,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,id,table_absent_conditionally,UUID PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,transfer_number,table_absent_conditionally,VARCHAR(80) NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,from_branch_id,table_absent_conditionally,INTEGER REFERENCES %I.branches(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,to_branch_id,table_absent_conditionally,INTEGER REFERENCES %I.branches(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,from_warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,to_warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,status,table_absent_conditionally,"VARCHAR(20) NOT NULL DEFAULT 'completed' CHECK (status IN ('pending', 'in_transit', 'completed', 'cancelled'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+stock_transfers,completed_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,name,table_absent_conditionally,VARCHAR(255) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,tax_id,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,contact,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,phone,table_absent_conditionally,VARCHAR(20),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,email,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,address,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,is_active,table_absent_conditionally,BOOLEAN DEFAULT true,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+suppliers,updated_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tenant_provisioning_manifest,singleton,table_absent_conditionally,BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tenant_provisioning_manifest,provisioner_version,table_absent_conditionally,INTEGER NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tenant_provisioning_manifest,modules,table_absent_conditionally,TEXT[] NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tenant_provisioning_manifest,schema_signature,table_absent_conditionally,TEXT NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tenant_provisioning_manifest,tables_created,table_absent_conditionally,INTEGER NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tenant_provisioning_manifest,provisioned_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tracking_gps,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tracking_gps,driver_id,table_absent_conditionally,UUID REFERENCES %I.users(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tracking_gps,latitude,table_absent_conditionally,"NUMERIC(10,7) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tracking_gps,longitude,table_absent_conditionally,"NUMERIC(10,7) NOT NULL",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tracking_gps,speed_kmh,table_absent_conditionally,"NUMERIC(6,2)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+tracking_gps,tracked_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+user_branch_assignments,user_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.users(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+user_branch_assignments,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+user_branch_assignments,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,code,table_absent_conditionally,VARCHAR(20) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,name,table_absent_conditionally,VARCHAR(150) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,type,table_absent_conditionally,VARCHAR(20) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,branch_id,table_absent_conditionally,INTEGER,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,description,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,active,table_absent_conditionally,BOOLEAN NOT NULL DEFAULT TRUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+warehouses,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,sale_id,table_absent_conditionally,UUID REFERENCES %I.water_pos_sales(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,order_id,table_absent_conditionally,UUID REFERENCES %I.pos_orders(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,route_id,table_absent_conditionally,UUID REFERENCES %I.water_distribution_routes(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,delivery_id,table_absent_conditionally,UUID REFERENCES %I.water_distribution_route_deliveries(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,customer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.customers(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,container_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.water_containers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,movement_type,table_absent_conditionally,"VARCHAR(30) NOT NULL CHECK (movement_type IN ( 'refill', 'new', 'return', 'dispatch', 'sold', 'lost', 'broken', 'decommissioned', 'stock_in' ))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,quantity,table_absent_conditionally,INTEGER NOT NULL CHECK (quantity > 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,guarantee_amount,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,branch_id,table_absent_conditionally,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,reason,table_absent_conditionally,VARCHAR(100),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,observation,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,unit_price,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,total_amount,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_container_movements,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,id,table_absent_conditionally,SERIAL PRIMARY KEY,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,name,table_absent_conditionally,VARCHAR(150) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,sku,table_absent_conditionally,VARCHAR(100) NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,guarantee_price,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,product_id,table_absent_conditionally,UUID REFERENCES %I.products(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,active,table_absent_conditionally,BOOLEAN NOT NULL DEFAULT TRUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_containers,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_customer_balances,customer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.customers(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_customer_balances,container_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.water_containers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_customer_balances,quantity,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_customer_balances,guarantee_balance,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (guarantee_balance >= 0)",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_customer_balances,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,delivery_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.water_distribution_route_deliveries(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,product_id,table_absent_conditionally,UUID REFERENCES %I.products(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,product_name,table_absent_conditionally,VARCHAR(255),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,product_code,table_absent_conditionally,VARCHAR(50),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,container_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.water_containers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,container_name,table_absent_conditionally,VARCHAR(150) NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,liquid_return_warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,liquid_quantity,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (liquid_quantity >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,liquid_quantity_returned,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,container_issued,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (container_issued >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,container_returned,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (container_returned >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,unit_price,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,tax_rate,table_absent_conditionally,"NUMERIC(5,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,unit_tax_amount,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,line_total,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_delivery_items,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,route_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.water_distribution_routes(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,warehouse_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,delivery_type,table_absent_conditionally,"VARCHAR(20) NOT NULL CHECK (delivery_type IN ('full', 'refill', 'return'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,idempotency_key,table_absent_conditionally,VARCHAR(100) NOT NULL UNIQUE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_deliveries,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,route_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.water_distribution_routes(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,container_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.water_containers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,quantity_sent,table_absent_conditionally,INTEGER NOT NULL CHECK (quantity_sent > 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,quantity_returned,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (quantity_returned >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,quantity_sold,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (quantity_sold >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,quantity_loaned,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (quantity_loaned >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,quantity_lost,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (quantity_lost >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,quantity_broken,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (quantity_broken >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_route_items,quantity_decommissioned,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (quantity_decommissioned >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,customer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.customers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,route_date,table_absent_conditionally,DATE NOT NULL DEFAULT ((NOW() AT TIME ZONE 'America/Guayaquil')::date),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,status,table_absent_conditionally,"VARCHAR(20) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'settled', 'cancelled'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,opened_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,opened_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,settled_at,table_absent_conditionally,TIMESTAMPTZ,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_routes,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_settings,id,table_absent_conditionally,SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_settings,default_product_id,table_absent_conditionally,UUID REFERENCES %I.products(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_settings,default_container_id,table_absent_conditionally,INTEGER REFERENCES %I.water_containers(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distribution_settings,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,branch_id,table_absent_conditionally,INTEGER NOT NULL REFERENCES %I.branches(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,customer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.customers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,route_id,table_absent_conditionally,UUID REFERENCES %I.water_distribution_routes(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,entry_type,table_absent_conditionally,"VARCHAR(16) NOT NULL CHECK (entry_type IN ('accrual', 'redemption'))",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,eligible_units,table_absent_conditionally,INTEGER NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,bonus_quantity,table_absent_conditionally,INTEGER NOT NULL DEFAULT 0 CHECK (bonus_quantity >= 0),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,product_id,table_absent_conditionally,UUID REFERENCES %I.products(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,warehouse_id,table_absent_conditionally,INTEGER REFERENCES %I.warehouses(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,idempotency_key,table_absent_conditionally,VARCHAR(100),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_ledger,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_settings,branch_id,table_absent_conditionally,INTEGER PRIMARY KEY REFERENCES %I.branches(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_settings,bonus_product_id,table_absent_conditionally,UUID REFERENCES %I.products(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_settings,updated_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_distributor_bonus_settings,updated_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,route_id,table_absent_conditionally,UUID REFERENCES %I.water_distribution_routes(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,order_id,table_absent_conditionally,UUID REFERENCES %I.pos_orders(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,customer_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.customers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,created_by,table_absent_conditionally,UUID,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,branch_id,table_absent_conditionally,INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,emission_point_id,table_absent_conditionally,INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,product_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.products(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,container_id,table_absent_conditionally,INTEGER REFERENCES %I.water_containers(id) ON DELETE RESTRICT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,cart,table_absent_conditionally,JSONB NOT NULL DEFAULT '[]'::jsonb,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,total,table_absent_conditionally,"NUMERIC(12,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,status,table_absent_conditionally,VARCHAR(20) NOT NULL DEFAULT 'paid',,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+water_pos_sales,created_at,table_absent_conditionally,TIMESTAMPTZ NOT NULL DEFAULT NOW(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+worked_hours,id,table_absent_conditionally,UUID PRIMARY KEY DEFAULT gen_random_uuid(),,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+worked_hours,employee_id,table_absent_conditionally,UUID NOT NULL REFERENCES %I.employees(id) ON DELETE CASCADE,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+worked_hours,worked_date,table_absent_conditionally,DATE NOT NULL,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+worked_hours,hours,table_absent_conditionally,"NUMERIC(6,2) NOT NULL DEFAULT 0",,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+worked_hours,notes,table_absent_conditionally,TEXT,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route
+worked_hours,created_at,table_absent_conditionally,TIMESTAMP DEFAULT CURRENT_TIMESTAMP,,,,,Provisioner table declaration exists; tenant table is absent; whether required depends on module route

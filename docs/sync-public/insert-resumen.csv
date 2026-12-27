@@ -1,0 +1,35 @@
+table,production_rows,development_rows_before,inserted_this_sync,development_rows_after,not_inserted_or_existing,duplicate_primary_keys_after,status,details
+admin_generated_reports,1,0,1,1,0,0,copiada,1 fila insertada; JSONB serializado explicitamente.
+admin_users,2,1,2,3,0,0,copiada,Filas productivas insertadas; insert on conflict do nothing
+billing_history,8,1,0,1,8,0,omitida por dependencias/trigger,"Omitida por FK a subscriptions, tabla omitida para preservar subscription_change_history."
+business_features,171,97,171,268,0,0,copiada,Filas productivas insertadas; insert on conflict do nothing
+business_modules,58,15,58,73,0,0,copiada,Filas productivas insertadas; insert on conflict do nothing
+business_owners,7,1,5,6,2,0,parcial/aditiva,5 filas insertadas; las restantes no se sobrescribieron por conflictos de claves unicas existentes.
+business_registration_request_features,71,0,71,71,0,0,copiada,71/71 filas insertadas; FKs de solicitud y funcionalidad validadas/remapeadas.
+business_registration_request_modules,25,0,25,25,0,0,copiada,25/25 filas insertadas; FKs de solicitud y modulo validadas/remapeadas.
+business_registration_requests,7,1,7,8,0,0,copiada,7/7 filas insertadas; el FK de business_owner se resolvio con clave estable alternativa cuando fue necesario.
+business_types,10,10,0,10,10,0,sin nuevas filas; existente o conflicto,insert on conflict do nothing
+business_users,7,1,7,8,0,0,copiada,7/7 filas insertadas tras resolver role_id por code y user_id por email; no se modificaron filas existentes.
+businesses,7,2,7,9,0,0,copiada,Filas productivas insertadas; insert on conflict do nothing
+email_templates,15,15,0,15,15,0,sin nuevas filas; existente o conflicto,insert on conflict do nothing
+features,150,157,0,157,150,0,excluida; intacta,Excluida expresamente; contenido en desarrollo sin cambios.
+fiscal_config,1,1,1,2,0,0,copiada,Filas productivas insertadas; insert on conflict do nothing
+idon_news,7,7,0,7,7,0,equivalente existente; PK incompatible,"PK incompatible (UUID en prod, int4 en dev); las 7 filas coinciden por columnas comunes, sin insertar duplicados."
+module_versions,0,0,0,0,0,0,sin filas,Sin filas en produccion.
+modules,23,24,0,24,23,0,excluida; intacta,Excluida expresamente; contenido en desarrollo sin cambios.
+password_resets,4,,0,,4,,solo produccion; no creada,Tabla de produccion ausente en desarrollo; no se creo por prohibicion de DDL.
+payments,1,0,1,1,0,0,copiada,Filas productivas insertadas; insert on conflict do nothing
+payphone_payment_links,5,0,0,0,5,0,omitida por dependencias/trigger,"Omitida por FK a subscriptions, tabla omitida para preservar subscription_change_history."
+platform_einvoice_config,1,1,0,1,1,0,sin nuevas filas; existente o conflicto,insert on conflict do nothing
+platform_einvoices,6,3,0,3,6,0,omitida por dependencias/trigger,"Omitida por FK a billing_history, cuyos registros dependen de subscriptions."
+platform_settings,4,0,4,4,0,0,copiada,Filas productivas insertadas; insert on conflict do nothing
+refresh_tokens,15,14,15,29,0,0,copiada,15 filas insertadas; timestamp sin zona convertido a timestamptz en ambas sesiones GMT. Columnas solo de prod omitidas; columnas exclusivas de dev conservadas.
+roles,3,8,0,8,3,0,sin nuevas filas; existente o conflicto,insert on conflict do nothing
+subscription_change_history,,116,0,116,,0,solo desarrollo,Tabla exclusiva de desarrollo; no se modifico.
+subscription_line_items,47,15,0,15,47,0,omitida por dependencias/trigger,"Omitida: trigger de INSERT en desarrollo escribe en subscription_change_history, exclusiva de desarrollo."
+subscriptions,7,1,0,1,7,0,omitida por dependencias/trigger,"Omitida: trigger de INSERT en desarrollo escribe en subscription_change_history, exclusiva de desarrollo."
+template_features,0,,0,,0,,solo produccion; no creada,Tabla de produccion ausente en desarrollo; no se creo por prohibicion de DDL.
+template_modules,0,,0,,0,,solo produccion; no creada,Tabla de produccion ausente en desarrollo; no se creo por prohibicion de DDL.
+templates,0,,0,,0,,solo produccion; no creada,Tabla de produccion ausente en desarrollo; no se creo por prohibicion de DDL.
+users,7,4,5,9,2,0,parcial/aditiva,Insercion aditiva; filas restantes existentes o en conflicto se preservaron. insert on conflict do nothing
+whatsapp_templates,5,5,0,5,5,0,sin nuevas filas; existente o conflicto,insert on conflict do nothing

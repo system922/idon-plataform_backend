@@ -6,13 +6,13 @@ import { query } from '../config/database.js';
  * Formato: RC-YYYYMMDD-XXXX
  * Ejemplo: RC-20260810-0001
  */
-export async function generateReceiptNumber(schema) {
+export async function generateReceiptNumber(schema, dbQuery = query) {
   const today = new Date();
   const dateStr = today.getFullYear() +
     String(today.getMonth() + 1).padStart(2, '0') +
     String(today.getDate()).padStart(2, '0');
   
-  const result = await query(`
+  const result = await dbQuery(`
     SELECT receipt_number 
     FROM "${schema}".purchase_receipts 
     WHERE receipt_number LIKE 'RC-' || $1 || '-%'
@@ -42,13 +42,13 @@ export async function generateReceiptNumber(schema) {
  * Formato: OC-YYYYMMDD-XXXX
  * Ejemplo: OC-20260810-0001
  */
-export async function generateOrderNumber(schema) {
+export async function generateOrderNumber(schema, dbQuery = query) {
   const today = new Date();
   const dateStr = today.getFullYear() +
     String(today.getMonth() + 1).padStart(2, '0') +
     String(today.getDate()).padStart(2, '0');
   
-  const result = await query(`
+  const result = await dbQuery(`
     SELECT order_number 
     FROM "${schema}".purchase_orders 
     WHERE order_number LIKE 'OC-' || $1 || '-%'

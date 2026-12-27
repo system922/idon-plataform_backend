@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+billing_history,8,1,0,1,0,omitida por dependencias/trigger,"Omitida por FK a subscriptions, tabla omitida para preservar subscription_change_history."

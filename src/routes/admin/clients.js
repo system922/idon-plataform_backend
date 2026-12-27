@@ -3,9 +3,52 @@ import { query, getClient } from '../../config/database.js';
 import logger from '../../utils/logger.js';
 import { sendGenericEmail } from '../../services/crmEmailService.js';
 import { provisionTenantTables } from '../../services/provisioningService.js';
+import {
+  executeMigration,
+  getMigrationStatus,
+  planMigration,
+} from '../../services/migrationService.js';
+import { incrementCacheVersion } from '../../utils/cacheHelper.js';
 
 
 const router = express.Router();
+const navigationVersionKey = businessId => `tenant:${businessId}:nav:version`;
+const modulesVersionKey = businessId => `tenant:${businessId}:modules-features:version`;
+const businessStatusVersionKey = businessId => `tenant:${businessId}:business-status:version`;
+const ownerTreeVersionKey = businessId => `tenant:${businessId}:owner:tree:version`;
+
+const requireSuperAdmin = async (req, res, next) => {
+  try {
+    const { rows } = await query(
+      `SELECT role, is_active
+       FROM public.admin_users
+       WHERE id = $1`,
+      [req.user?.id]
+    );
+    if (!rows.length || !rows[0].is_active || rows[0].role !== 'super_admin') {
+      return res.status(403).json({
+        ok: false,
+        message: 'Solo un super administrador puede migrar esquemas tenant',
+      });
+    }
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+};
+
+async function invalidateOwnerTreeForUser(userId) {
+  if (!userId) return;
+  const { rows } = await query(
+    `SELECT business_id
+     FROM public.business_users
+     WHERE user_id = $1 AND is_owner = TRUE AND is_active = TRUE`,
+    [userId]
+  );
+  await Promise.all(rows.map(({ business_id }) =>
+    incrementCacheVersion(ownerTreeVersionKey(business_id))
+  ));
+}
 
 // GET /api/admin/clients
 router.get('/clients', async (req, res, next) => {
@@ -102,6 +145,7 @@ router.put('/clients/:ownerId', async (req, res, next) => {
         'UPDATE public.users SET email=$1, first_name=$2, last_name=$3, phone=$4, updated_at=NOW() WHERE id=$5',
         [email, first_name, last_name, phone, rows[0].user_id]
       );
+      await invalidateOwnerTreeForUser(rows[0].user_id);
     }
 
     res.json({ ok: true, message: 'Cliente actualizado correctamente' });
@@ -117,6 +161,10 @@ router.put('/businesses/:businessId', async (req, res, next) => {
     const { businessId } = req.params;
     const { name } = req.body;
     await query('UPDATE public.businesses SET name=$1, updated_at=NOW() WHERE id=$2', [name, businessId]);
+    await Promise.all([
+      incrementCacheVersion(ownerTreeVersionKey(businessId)),
+      incrementCacheVersion(businessStatusVersionKey(businessId)),
+    ]);
     res.json({ ok: true, message: 'Negocio actualizado correctamente' });
   } catch (error) {
     logger.error('Error actualizando negocio:', error);
@@ -130,6 +178,14 @@ router.post('/businesses/:businessId/provision', async (req, res, next) => {
   const { businessId } = req.params;
   try {
     const result = await provisionTenantTables(businessId);
+    const { rows: ownerRows } = await query(
+      `SELECT user_id
+       FROM public.business_users
+       WHERE business_id = $1 AND is_owner = TRUE AND is_active = TRUE
+       LIMIT 1`,
+      [businessId]
+    );
+    await invalidateOwnerTreeForUser(ownerRows[0]?.user_id);
     logger.info(`[PROVISION] Tablas creadas/verificadas para business ${businessId}: ${result.tablesCreated} tablas`);
     res.json({
       ok: true,
@@ -264,6 +320,11 @@ router.post('/businesses/:businessId/subscribe', async (req, res, next) => {
     }
 
     logger.info(`[SUBSCRIPTION] Creada para business=${businessId} period=${billing_period} total=$${total_amount} descuento=${disc}% (PENDIENTE DE PAGO)`);
+    await Promise.all([
+      incrementCacheVersion(businessStatusVersionKey(businessId)),
+      incrementCacheVersion(navigationVersionKey(businessId)),
+      incrementCacheVersion(ownerTreeVersionKey(businessId)),
+    ]);
     
     res.status(201).json({ 
       ok: true, 
@@ -389,6 +450,9 @@ router.put('/businesses/:businessId/subscription/:subId', async (req, res, next)
   try {
     const { subId, businessId } = req.params;
     const { billing_period, billing_day, discount_percentage, status } = req.body;
+    if (!['monthly', 'annual'].includes(billing_period)) {
+      return res.status(400).json({ ok: false, message: 'Periodo de facturación inválido' });
+    }
 
     const { rows: provisionRows } = await query(
       'SELECT provisioned_at FROM public.businesses WHERE id = $1',
@@ -405,10 +469,14 @@ router.put('/businesses/:businessId/subscription/:subId', async (req, res, next)
     }
 
     const { rows: modRows } = await query(`
-      SELECT m.price_monthly, m.price_annual
+      SELECT m.id, COALESCE(m.price_monthly, 0) AS price_monthly,
+             COALESCE(m.price_annual, 0) AS price_annual
       FROM public.business_modules bm
       JOIN public.modules m ON bm.module_id = m.id
-      WHERE bm.business_id=$1 AND bm.is_active=TRUE
+      WHERE bm.business_id=$1
+        AND bm.is_active=TRUE
+        AND m.id IS NOT NULL
+        AND m.is_active=TRUE
     `, [businessId]);
 
     const base_monthly = modRows.reduce((s, m) => s + parseFloat(m.price_monthly || 0), 0);
@@ -418,25 +486,64 @@ router.put('/businesses/:businessId/subscription/:subId', async (req, res, next)
     const amount_annual  = parseFloat((base_annual  * (1 - disc / 100)).toFixed(2));
     const total_amount   = billing_period === 'monthly' ? amount_monthly : amount_annual;
 
-    const { rows } = await query(`
-      UPDATE public.subscriptions
-      SET billing_period=$1, billing_day=$2, discount_percentage=$3, status=$4,
-          amount_monthly=$5, amount_annual=$6, total_amount=$7, updated_at=NOW()
-      WHERE id=$8 AND business_id=$9 RETURNING *
-    `, [billing_period, billing_day || 1, disc, status || 'active',
-        amount_monthly, amount_annual, total_amount, subId, businessId]);
+    const client = await getClient();
+    let transactionStarted = false;
+    let rows = [];
+    try {
+      await client.query('BEGIN');
+      transactionStarted = true;
 
-    if (!rows.length) return res.status(404).json({ ok: false, message: 'Suscripción no encontrada' });
+      const result = await client.query(`
+        UPDATE public.subscriptions
+        SET billing_period=$1, billing_day=$2, discount_percentage=$3, status=$4,
+            amount_monthly=$5, amount_annual=$6, total_amount=$7, updated_at=NOW()
+        WHERE id=$8 AND business_id=$9 RETURNING *
+      `, [billing_period, billing_day || 1, disc, status || 'active',
+          amount_monthly, amount_annual, total_amount, subId, businessId]);
+      rows = result.rows;
 
-    await query('DELETE FROM public.subscription_line_items WHERE subscription_id = $1', [subId]);
-    for (const mod of modRows) {
-      const unitPrice = billing_period === 'monthly' ? mod.price_monthly : mod.price_annual;
-      await query(`
-        INSERT INTO public.subscription_line_items
-          (subscription_id, module_id, quantity, unit_price, total_price)
-        VALUES ($1, $2, 1, $3, $3)
-      `, [subId, mod.id, unitPrice]);
+      if (!rows.length) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(404).json({ ok: false, message: 'Suscripción no encontrada' });
+      }
+
+      await client.query(
+        'DELETE FROM public.subscription_line_items WHERE subscription_id = $1',
+        [subId]
+      );
+
+      for (const mod of modRows) {
+        if (!mod.id) continue;
+        const unitPrice = billing_period === 'monthly'
+          ? parseFloat(mod.price_monthly || 0)
+          : parseFloat(mod.price_annual || 0);
+        await client.query(`
+          INSERT INTO public.subscription_line_items
+            (subscription_id, module_id, quantity, unit_price, total_price)
+          VALUES ($1, $2, 1, $3, $3)
+          ON CONFLICT (subscription_id, module_id) DO UPDATE SET
+            quantity = EXCLUDED.quantity,
+            unit_price = EXCLUDED.unit_price,
+            total_price = EXCLUDED.total_price
+        `, [subId, mod.id, unitPrice]);
+      }
+
+      await client.query('COMMIT');
+      transactionStarted = false;
+    } catch (transactionError) {
+      if (transactionStarted) {
+        await client.query('ROLLBACK').catch(() => {});
+      }
+      throw transactionError;
+    } finally {
+      client.release();
     }
+    await Promise.all([
+      incrementCacheVersion(businessStatusVersionKey(businessId)),
+      incrementCacheVersion(navigationVersionKey(businessId)),
+      incrementCacheVersion(ownerTreeVersionKey(businessId)),
+    ]);
     
     logger.info(`[SUBSCRIPTION] Actualizada business=${businessId} period=${billing_period} total=$${total_amount} descuento=${disc}%`);
     res.json({ ok: true, message: 'Suscripción actualizada correctamente', data: rows[0] });
@@ -503,6 +610,10 @@ router.put('/businesses/:businessId/modules', async (req, res, next) => {
         `, [businessId, featureId]);
       }
       await client.query('COMMIT');
+      await Promise.all([
+        incrementCacheVersion(navigationVersionKey(businessId)),
+        incrementCacheVersion(modulesVersionKey(businessId)),
+      ]);
       logger.info(`[MODULES] Actualizados para business=${businessId} mods=${moduleIds.length} feats=${featureIds.length}`);
       res.json({ ok: true, message: 'Módulos del negocio actualizados correctamente' });
     } catch (err) {
@@ -514,6 +625,65 @@ router.put('/businesses/:businessId/modules', async (req, res, next) => {
   } catch (error) {
     logger.error('Error guardando módulos del negocio:', error);
     next(error);
+  }
+});
+
+router.get('/businesses/:businessId/migration-status', requireSuperAdmin, async (req, res) => {
+  try {
+    const data = await getMigrationStatus(req.params.businessId);
+    res.json({ ok: true, data });
+  } catch (error) {
+    logger.error({ error, businessId: req.params.businessId }, '[MIGRATION] Error consultando estado');
+    res.status(error.statusCode || 500).json({ ok: false, message: error.message });
+  }
+});
+
+router.post('/businesses/:businessId/migrate', requireSuperAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ ok: false, message: 'El cuerpo de la solicitud no es válido' });
+    }
+    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') {
+      return res.status(400).json({ ok: false, message: 'dryRun debe ser booleano' });
+    }
+    if (body.force !== undefined && typeof body.force !== 'boolean') {
+      return res.status(400).json({ ok: false, message: 'force debe ser booleano' });
+    }
+    if (body.modules !== undefined && !Array.isArray(body.modules)) {
+      return res.status(400).json({ ok: false, message: 'modules debe ser una lista' });
+    }
+
+    const queryDryRun = req.query.dryRun;
+    if (
+      queryDryRun !== undefined &&
+      (typeof queryDryRun !== 'string' || !['true', 'false'].includes(queryDryRun))
+    ) {
+      return res.status(400).json({ ok: false, message: 'dryRun debe ser true o false' });
+    }
+    const dryRun = queryDryRun === undefined
+      ? body.dryRun === true
+      : queryDryRun === 'true';
+    const options = {
+      actorId: req.user.id,
+      dryRun,
+      force: body.force === true,
+    };
+
+    if (dryRun) {
+      const data = await planMigration(req.params.businessId, body.modules);
+      return res.json({ ok: true, data });
+    }
+
+    const data = await executeMigration(
+      req.params.businessId,
+      body.modules,
+      options
+    );
+    return res.json({ ok: true, data });
+  } catch (error) {
+    logger.error({ error, businessId: req.params.businessId }, '[MIGRATION] Error ejecutando reconciliación');
+    return res.status(error.statusCode || 500).json({ ok: false, message: error.message });
   }
 });
 

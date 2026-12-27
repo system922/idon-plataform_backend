@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,platform_einvoices,true,true,id
+production,platform_einvoices,false,true,billing_history_id
+development,platform_einvoices,true,true,id
+development,platform_einvoices,false,true,billing_history_id

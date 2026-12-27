@@ -1,0 +1,4 @@
+version,module
+core_00001-add-pos-order-inventory-processed-at,core
+core_00002-create-receivable-payments,core
+einvoicing_00001-add-p12-base64,einvoicing

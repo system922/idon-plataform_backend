@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+features,150,157,0,157,0,excluida; intacta,Excluida expresamente; contenido en desarrollo sin cambios.

@@ -1,8 +1,8 @@
 import { query } from '../config/database.js';
+import { normalizePermissions } from '../utils/permissions.js';
 
 const SELECT = `SELECT id, name, description, permissions, created_at FROM`;
-const parsePerms = p  => typeof p === 'string' ? JSON.parse(p) : (p ?? []);
-const withPerms  = row => ({ ...row, permissions: parsePerms(row.permissions) });
+const withPerms = row => ({ ...row, permissions: normalizePermissions(row.permissions) });
 
 export const findAll = async (schema) => {
   const { rows } = await query(`${SELECT} "${schema}".roles ORDER BY id ASC`);
@@ -23,7 +23,7 @@ export const insert = async (schema, { name, description, permissions }) => {
      RETURNING id, name, description, permissions, created_at`,
     [name, description, JSON.stringify(permissions)]
   );
-  return rows[0];
+  return withPerms(rows[0]);
 };
 
 export const updateById = async (schema, id, { name, description, permissions }) => {
@@ -35,7 +35,7 @@ export const updateById = async (schema, id, { name, description, permissions })
     [name, description, JSON.stringify(permissions), id]
   );
   if (!rows.length) throw new Error('Rol no encontrado');
-  return rows[0];
+  return withPerms(rows[0]);
 };
 
 export const deleteById = async (schema, id) => {

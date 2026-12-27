@@ -1,5 +1,7 @@
 import { query } from '../config/database.js';
 import logger from '../utils/logger.js';
+import { getFeatureActions, normalizePermissions } from '../utils/permissions.js';
+import { getNotificationRoleCapabilities } from './inboxAccessService.js';
 
 const toSlug = (str = '') =>
   str.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -12,10 +14,12 @@ export const getNavigationMenu = async (businessId, userId) => {
   try {
     // Get user's role in the business
     const roleResult = await query(
-      `SELECT r.id as role_id, r.code as role_code, r.name as role_name
+      `SELECT r.id as role_id, r.code as role_code, r.name as role_name, r.permissions,
+              b.schema_name
        FROM public.business_users bu
        JOIN public.roles r ON bu.role_id = r.id
-       WHERE bu.business_id = $1 AND bu.user_id = $2`,
+       JOIN public.businesses b ON b.id = bu.business_id
+       WHERE bu.business_id = $1 AND bu.user_id = $2 AND bu.is_active = TRUE`,
       [businessId, userId]
     );
 
@@ -23,11 +27,16 @@ export const getNavigationMenu = async (businessId, userId) => {
       throw new Error('User not associated with this business');
     }
 
-    const { role_id, role_code, role_name } = roleResult.rows[0];
+    const { role_id, role_code, role_name, permissions, schema_name: schemaName } = roleResult.rows[0];
+    const notificationAccess = await getNotificationRoleCapabilities({
+      businessId,
+      schemaName,
+      userId,
+    });
 
     // Get active modules for the business
     const modulesResult = await query(
-      `SELECT m.id, m.code, m.name, m.icon, m.sort_order
+      `SELECT m.id, m.code, m.name, m.icon, m.icon_code, m.sort_order
        FROM public.business_modules bm
        JOIN public.modules m ON bm.module_id = m.id
        WHERE bm.business_id = $1 AND bm.is_active = true
@@ -43,10 +52,11 @@ export const getNavigationMenu = async (businessId, userId) => {
     for (const module of modules) {
       // Get active features for this module and business
       const featuresResult = await query(
-        `SELECT f.id, f.code, f.name, f.description
+        `SELECT f.id, f.code, f.name, f.description, f.icon_code
          FROM public.business_features bf
          JOIN public.features f ON bf.feature_id = f.id
-         WHERE bf.business_id = $1 AND f.module_id = $2 AND bf.is_active = true
+         WHERE bf.business_id = $1 AND f.module_id = $2
+           AND bf.is_active = true AND f.is_active = true
          ORDER BY f.name ASC`,
         [businessId, module.id]
       );
@@ -54,19 +64,32 @@ export const getNavigationMenu = async (businessId, userId) => {
       const features = featuresResult.rows;
 
       // Build menu pages from features
-      const pages = features.map(feature => ({
-        id: feature.id,
-        code: feature.code,
-        name: feature.name,
-        path: `/${module.code}/${toSlug(feature.name)}`,
-        icon: null,
-        permissions: {
-          canView: true,
-          canCreate: true,
-          canEdit: true,
-          canDelete: role_code === 'admin',
-        },
-      }));
+      const pages = features.flatMap(feature => {
+        if (feature.code === 'notifications.push' && !notificationAccess.canView) return [];
+        const actions = [...new Set([
+          ...getFeatureActions(permissions, feature.id),
+          ...getFeatureActions(permissions, feature.code),
+        ])];
+        if (
+          feature.code !== 'notifications.push' &&
+          !actions.includes('read')
+        ) return [];
+        if (feature.code === 'notifications.push') actions.push('read');
+        return [{
+          id: feature.id,
+          code: feature.code,
+          name: feature.name,
+          icon_code: feature.icon_code,
+          path: `/${module.code}/${toSlug(feature.name)}`,
+          icon: null,
+          permissions: {
+            canView: actions.includes('read'),
+            canCreate: actions.includes('create'),
+            canEdit: actions.includes('update'),
+            canDelete: actions.includes('delete'),
+          },
+        }];
+      });
 
       if (pages.length > 0) {
         menu.push({
@@ -74,6 +97,7 @@ export const getNavigationMenu = async (businessId, userId) => {
           code: module.code,
           name: module.name,
           icon: module.icon,
+          icon_code: module.icon_code,
           pages,
         });
       }
@@ -121,18 +145,36 @@ export const getNavigationMenuLevel3 = async (businessId, userId, schema) => {
     logger.info(`[MENU-L3] Rol: ${role_name} (role_id=${role_id})`);
     logger.info(`[MENU-L3] Permissions JSON extraído:\n${permissions}`);
 
-    let perms = [];
-    try {
-      perms = typeof permissions === 'string' ? JSON.parse(permissions) : permissions || [];
-    } catch (e) {
-      logger.warn('[MENU-L3] Error al parsear permissions JSON:', e);
-      perms = [];
+    const perms = normalizePermissions(permissions);
+    const notificationAccess = await getNotificationRoleCapabilities({
+      businessId,
+      schemaName: schema,
+      userId,
+    });
+    if (notificationAccess.canView) {
+      let notificationModule = perms.find(permission =>
+        permission.modulo === notificationAccess.moduleId ||
+        permission.modulo === 'notifications'
+      );
+      if (!notificationModule) {
+        notificationModule = { modulo: notificationAccess.moduleId, features: [] };
+        perms.push(notificationModule);
+      }
+      if (!notificationModule.features.some(feature =>
+        (typeof feature === 'string' ? feature : feature?.id) ===
+        notificationAccess.featureIds.push
+      )) {
+        notificationModule.features.push({
+          id: notificationAccess.featureIds.push,
+          actions: ['read'],
+        });
+      }
     }
     logger.info(`[MENU-L3] Permissions parseados: ${JSON.stringify(perms, null, 2)}`);
 
     // Módulos activos en el negocio (public)
     const modulesResult = await query(
-      `SELECT m.id, m.code, m.name, m.icon, m.sort_order 
+      `SELECT m.id, m.code, m.name, m.icon, m.icon_code, m.sort_order
          FROM public.business_modules bm
          JOIN public.modules m ON bm.module_id = m.id
         WHERE bm.business_id = $1 AND bm.is_active = true
@@ -150,14 +192,16 @@ export const getNavigationMenuLevel3 = async (businessId, userId, schema) => {
 
       // Buscar todas las features (funcionalidades) de ese módulo -- solo si existen y son permitidas
       const featuresResult = await query(
-        `SELECT f.id, f.code, f.name, f.description
+        `SELECT f.id, f.code, f.name, f.description, f.icon_code
            FROM public.features f
           WHERE f.module_id = $1`,
         [module.id]
       );
-      const allowedFeatures = featuresResult.rows.filter(
-        f => (permiso.features || []).includes(f.id) || (permiso.features || []).includes(f.code)
-      );
+      const allowedFeatures = featuresResult.rows.filter(feature => {
+        if (feature.code === 'notifications.push') return notificationAccess.canView;
+        return getFeatureActions(perms, feature.id).includes('read') ||
+          getFeatureActions(perms, feature.code).includes('read');
+      });
       if (!allowedFeatures.length) continue;
 
       // Armar menú para este módulo
@@ -166,20 +210,28 @@ export const getNavigationMenuLevel3 = async (businessId, userId, schema) => {
         code: module.code,
         name: module.name,
         icon: module.icon,
-        pages: allowedFeatures.map(feature => ({
-          id: feature.id,
-          code: feature.code,
-          name: feature.name,
-          description: feature.description,
-          path: `/${module.code}/${toSlug(feature.name)}`,
-          icon: null,
-          permissions: {
-            canView: true,
-            canCreate: true,
-            canEdit: true,
-            canDelete: false // Cambia según tu lógica!
-          }
-        }))
+        icon_code: module.icon_code,
+        pages: allowedFeatures.map(feature => {
+          const actions = [...new Set([
+            ...getFeatureActions(perms, feature.id),
+            ...getFeatureActions(perms, feature.code),
+          ])];
+          return {
+            id: feature.id,
+            code: feature.code,
+            name: feature.name,
+            description: feature.description,
+            icon_code: feature.icon_code,
+            path: `/${module.code}/${toSlug(feature.name)}`,
+            icon: null,
+            permissions: {
+              canView: actions.includes('read'),
+              canCreate: actions.includes('create'),
+              canEdit: actions.includes('update'),
+              canDelete: actions.includes('delete'),
+            },
+          };
+        })
       });
     }
 
@@ -224,6 +276,7 @@ export const getBusinessModules = async (businessId) => {
   try {
     const result = await query(
       `SELECT m.id, m.code, m.name, m.description, m.price_monthly, m.price_annual, m.icon,
+              m.icon_code,
               bm.is_active, bm.activated_at
        FROM public.business_modules bm
        JOIN public.modules m ON bm.module_id = m.id
@@ -243,6 +296,7 @@ export const getBusinessModulesWithFeatures = async (businessId) => {
   try {
     const modulesResult = await query(
       `SELECT m.id, m.code, m.name, m.description, m.price_monthly, m.price_annual, m.icon,
+              m.icon_code,
               bm.is_active, bm.activated_at, m.sort_order
        FROM public.business_modules bm
        JOIN public.modules m ON bm.module_id = m.id
@@ -253,7 +307,7 @@ export const getBusinessModulesWithFeatures = async (businessId) => {
     const modules = modulesResult.rows;
     for (const module of modules) {
       const featuresResult = await query(
-        `SELECT f.id, f.code, f.name, f.description, f.is_premium
+        `SELECT f.id, f.code, f.name, f.description, f.icon_code, f.is_premium
          FROM public.business_features bf
          JOIN public.features f ON bf.feature_id = f.id
          WHERE bf.business_id = $1 AND f.module_id = $2 AND bf.is_active = true
@@ -265,6 +319,7 @@ export const getBusinessModulesWithFeatures = async (businessId) => {
         code: f.code,
         name: f.name,
         description: f.description,
+        icon_code: f.icon_code,
         is_premium: f.is_premium
       }));
     }

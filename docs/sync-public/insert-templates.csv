@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+templates,0,,0,,,solo produccion; no creada,Tabla de produccion ausente en desarrollo; no se creo por prohibicion de DDL.

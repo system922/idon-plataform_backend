@@ -1,9 +1,19 @@
 // src/routes/posGeneral.js
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import { getClient, query as dbQuery } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
-import { emitToBusiness } from '../socket.js';
+import { invalidateFinancialCaches } from '../utils/financialCache.js';
+import { emitToBranch, emitRealtimeOperation } from '../socket.js';
+import { cashContextMiddleware } from '../middleware/cashContext.js';
+import { createSale } from '../services/saleService.js';
+import { notifyReceivableCreated } from '../services/receivableService.js';
+import { requireAnyFeatureAction } from '../middleware/requireFeatureAction.js';
+import {
+  appendSalesScopeConditions,
+  resolveSalesReadScope,
+} from '../utils/salesReadScope.js';
 
 const router = express.Router();
 
@@ -29,23 +39,26 @@ async function ensureOrderMetadata(client, schema) {
  * GET /api/pos-general/collaborators
  * Lista los colaboradores (employees) activos del tenant para asociarlos a una venta.
  */
-router.get('/collaborators', authMiddleware, async (req, res) => {
-  try {
-    const schema = await getSchemaName(req);
-    if (!schema) return res.status(400).json({ error: 'Business context required' });
+router.get('/collaborators', authMiddleware,
+  requireAnyFeatureAction(['pos.general', 'pos.sales'], 'create'),
+  async (req, res) => {
+    try {
+      const schema = await getSchemaName(req);
+      if (!schema) return res.status(400).json({ error: 'Business context required' });
 
-    const result = await dbQuery(`
-      SELECT id, full_name, email, position, department, status
-      FROM "${schema}".employees
-      WHERE status IS NULL OR status NOT IN ('inactive', 'terminated')
-      ORDER BY full_name ASC NULLS LAST, email ASC
-    `);
-    res.json(result.rows);
-  } catch (err) {
-    console.error('Error en GET /pos-general/collaborators:', err);
-    res.status(500).json({ error: err.message });
+      const result = await dbQuery(`
+        SELECT id, full_name
+        FROM "${schema}".employees
+        WHERE status IS NULL OR status NOT IN ('inactive', 'terminated')
+        ORDER BY full_name ASC NULLS LAST
+      `);
+      res.json(result.rows);
+    } catch (err) {
+      console.error('Error en GET /pos-general/collaborators:', err);
+      res.status(500).json({ error: err.message });
+    }
   }
-});
+);
 
 /**
  * GET /api/pos-general/orders/by-number/:orderNumber
@@ -56,7 +69,14 @@ router.get('/orders/by-number/:orderNumber', authMiddleware, async (req, res) =>
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) {
+      return res.status(404).json({ error: 'No se encontró la orden asociada a esta cuenta por cobrar' });
+    }
     await ensureOrderMetadata(client, schema);
+    const conditions = ['o.order_number = $1'];
+    const params = [req.params.orderNumber];
+    appendSalesScopeConditions(scope, 'o', conditions, params);
 
     const orderResult = await client.query(`
       SELECT o.*,
@@ -75,10 +95,10 @@ router.get('/orders/by-number/:orderNumber', authMiddleware, async (req, res) =>
       ) oc ON TRUE
       LEFT JOIN "${schema}".employees e
         ON e.id = COALESCE(o.collaborator_id, oc.collaborator_id)
-      WHERE o.order_number = $1
+      WHERE ${conditions.join(' AND ')}
       ORDER BY o.created_at DESC
       LIMIT 1
-    `, [req.params.orderNumber]);
+    `, params);
 
     if (!orderResult.rows.length) {
       return res.status(404).json({ error: 'No se encontró la orden asociada a esta cuenta por cobrar' });
@@ -111,11 +131,59 @@ router.get('/orders/by-number/:orderNumber', authMiddleware, async (req, res) =>
  * POST /api/pos-general/orders
  * Crea una venta asociando colaborador (employees.id) OBLIGATORIO.
  */
-router.post('/orders', authMiddleware, async (req, res) => {
+router.post('/orders', authMiddleware, cashContextMiddleware,
+  requireAnyFeatureAction(['pos.general', 'pos.sales'], 'create'),
+  async (req, res) => {
   const client = await getClient();
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+
+    const result = await createSale({
+      schemaName: schema,
+      businessId: req.businessId || req.user?.businessId,
+      branchId: req.branchId || req.user?.branchId,
+      emissionPointId: req.emissionPointId || req.user?.emissionPointId,
+      userId: req.user?.userId || req.user?.id,
+      cashSessionId: req.cashSessionId,
+      customerId: req.body.customer_id,
+      customerName: req.body.customer_name,
+      customerDocumentNumber: req.body.customer_document_number,
+      customerEmail: req.body.customer_email,
+      collaboratorId: req.body.collaborator_id,
+      orderType: 'takeout',
+      items: req.body.items,
+      payments: req.body.payments,
+      paymentMethod: req.body.payment_method,
+      amountPaid: req.body.amount_paid,
+      dueDate: req.body.due_date,
+      paymentTermDays: req.body.payment_term_days,
+      referenceNumber: req.body.reference_number,
+      notes: req.body.notes,
+      discountId: req.body.discount_id,
+      discountAmount: req.body.discount_amount,
+      idempotencyKey: req.get('Idempotency-Key')
+    });
+    if (!result.idempotent && result.receivable) {
+      await notifyReceivableCreated({
+        schemaName: schema,
+        receivable: result.receivable,
+        fallbackEmail: req.body.customer_email
+      });
+    }
+    await invalidateFinancialCaches(req.businessId);
+    return res.status(201).json({
+      id: result.order.id,
+      order_number: result.order.order_number,
+      items: result.order.items || [],
+      total: result.total,
+      payments: result.payments,
+      creditAmount: result.creditAmount,
+      receivable: result.receivable,
+      invoice: result.invoice,
+      invoiceError: result.invoiceError,
+      idempotent: result.idempotent
+    });
 
     const {
       items = [],
@@ -145,6 +213,23 @@ router.post('/orders', authMiddleware, async (req, res) => {
 
     await client.query('BEGIN');
     await ensureOrderMetadata(client, schema);
+
+    const branchId = Number(req.user?.branchId);
+    if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Una sucursal activa es obligatoria para registrar la venta' });
+    }
+    const branchRes = await client.query(
+      `SELECT id
+       FROM "${schema}".branches
+       WHERE id = $1 AND active = TRUE
+       FOR SHARE`,
+      [branchId]
+    );
+    if (branchRes.rowCount !== 1) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'La sucursal no existe o está inactiva' });
+    }
 
     // ── Verificar que el colaborador (empleado) existe y está activo ──
     const colabRes = await client.query(
@@ -210,15 +295,16 @@ router.post('/orders', authMiddleware, async (req, res) => {
     const insertRes = await client.query(
       `INSERT INTO "${schema}".pos_orders
         (order_number, order_type, status, customer_id, customer_name, customer_document_number,
-         customer_email, collaborator_id, subtotal, tax_amount, total, discount_id,
-         discount_amount, printed, notes)
-       VALUES ($1, 'takeout', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, TRUE, $13)
+         customer_email, collaborator_id, branch_id, emission_point_id, subtotal, tax_amount, total, discount_id,
+         discount_amount, printed, notes, created_by)
+       VALUES ($1, 'takeout', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, TRUE, $15, $16)
        RETURNING *`,
       [
         orderNumber, isCreditSale ? 'draft' : 'paid', customer_id || null, customerName,
-        customer_document_number || null, customer_email || null, collaborator_id,
-        orderSubtotal, orderTax, orderTotal, discount_id || null,
+        customer_document_number || null, customer_email || null, collaborator_id, branchId,
+        req.user?.emissionPointId || null, orderSubtotal, orderTax, orderTotal, discount_id || null,
         Number(discount_amount) || 0, null,
+        req.user?.userId || req.user?.id
       ]
     );
     const order = insertRes.rows[0];
@@ -288,10 +374,23 @@ router.post('/orders', authMiddleware, async (req, res) => {
     }
 
     await client.query('COMMIT');
+    await invalidateFinancialCaches(req.businessId);
 
-    const businessId = req.user?.businessId;
+    const businessId = req.businessId || req.user?.businessId;
     if (businessId) {
-      emitToBusiness(businessId, 'data_changed', { entity: 'orders', action: 'created' });
+      emitRealtimeOperation({
+        businessId,
+        branchId: order.branch_id,
+        emissionPointId: order.emission_point_id,
+        operation: 'sale',
+        action: 'created',
+        context: { orderId: order.id }
+      });
+      emitToBranch(businessId, order.branch_id, 'data_changed', {
+        entity: 'orders',
+        action: 'created',
+        eventId: randomUUID(),
+      });
     }
 
     return res.status(201).json({

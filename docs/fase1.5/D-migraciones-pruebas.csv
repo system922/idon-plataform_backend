@@ -1,0 +1,4 @@
+tenant,version,module,description,applied_at
+tenant_pruebas,core_00001-add-pos-order-inventory-processed-at,core,00001-add-pos-order-inventory-processed-at.sql,2026-12-01T19:06:15.871Z
+tenant_pruebas,core_00002-create-receivable-payments,core,00002-create-receivable-payments.sql,2026-12-03T04:38:17.465Z
+tenant_pruebas,einvoicing_00001-add-p12-base64,einvoicing,00001-add-p12-base64.sql,2026-11-27T18:47:12.258Z

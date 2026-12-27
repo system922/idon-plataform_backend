@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+subscription_line_items,47,15,0,15,0,omitida por dependencias/trigger,"Omitida: trigger de INSERT en desarrollo escribe en subscription_change_history, exclusiva de desarrollo."

@@ -18,7 +18,29 @@ const calcIvaConTasaSeleccionada = (precioConIva, taxRate) => {
   };
 };
 
-export const getAll = async (schema, includeInactive, category_id) => {
+export const getAll = async (
+  schema,
+  includeInactive,
+  category_id,
+  warehouseId = null,
+  branchId = null
+) => {
+  if (warehouseId != null) {
+    return productModel.findAllByWarehouse(
+      schema,
+      warehouseId,
+      includeInactive,
+      category_id
+    );
+  }
+  if (branchId != null) {
+    return productModel.findAllByBranch(
+      schema,
+      branchId,
+      includeInactive,
+      category_id
+    );
+  }
   if (category_id) return productModel.findByCategory(schema, category_id, includeInactive);
   return productModel.findAll(schema, includeInactive);
 };
@@ -34,6 +56,11 @@ export const getNextCode = async (schema, categoria) => {
 };
 
 export const create = async (schema, body) => {
+  if (body.stock !== undefined && body.stock !== null && Number(body.stock) !== 0) {
+    const error = new Error('El stock inicial debe registrarse mediante un movimiento en una bodega');
+    error.status = 400;
+    throw error;
+  }
   const taxRateSelected = toNum(
     body.is_taxable ?? body.tax_rate ?? body.taxRate ?? 0,
     0
@@ -74,6 +101,14 @@ export const create = async (schema, body) => {
 export const update = async (schema, id, body) => {
   const currentProduct = await productModel.findById(schema, id);
   if (!currentProduct) throw new Error('Producto no encontrado');
+  if (body.stock !== undefined && body.stock !== null) {
+    const requestedStock = toNum(body.stock);
+    if (!Number.isFinite(requestedStock) || Math.abs(requestedStock - currentProduct.stock) > 0.0005) {
+      const error = new Error('El stock solo se puede modificar mediante un movimiento en una bodega');
+      error.status = 400;
+      throw error;
+    }
+  }
 
   let taxRateSelected = currentProduct.is_taxable;
   if (body.is_taxable !== undefined) taxRateSelected = toNum(body.is_taxable, taxRateSelected);
@@ -130,7 +165,6 @@ export const update = async (schema, id, body) => {
     isTaxable: taxRateSelected,
     productType: productType,
     isActive: isActive,
-    stock: toNum(body.stock, currentProduct.stock),
     category_id,
     sku: toText(body.sku) || currentProduct.sku,
     barcode: toText(body.barcode || body.codigoBarras) || currentProduct.barcode,

@@ -2,7 +2,7 @@
 import * as especialistasService from '../../services/odontologia/especialistasService.js';
 
 const getSchema = (req, res) => {
-  const schema = req.schema || req.headers['x-db-name'] || req.headers['x-schema-name'];
+  const schema = req.schema || req.schemaName || req.user?.schemaName;
   if (!schema) {
     res.status(400).json({ success: false, error: 'Business context required' });
     return null;

@@ -1,0 +1,4 @@
+table,rows_before,rows_after,fingerprint_before,fingerprint_after,unchanged
+modules,24,24,74f38a1933d2e03bd7ccf20c42a780cf,74f38a1933d2e03bd7ccf20c42a780cf,true
+features,157,157,948b9b9a0d043e885ec4b2c5718ee79c,948b9b9a0d043e885ec4b2c5718ee79c,true
+admin_users,3,3,06105e25bb618c9b906fac8723ed59f7,06105e25bb618c9b906fac8723ed59f7,true

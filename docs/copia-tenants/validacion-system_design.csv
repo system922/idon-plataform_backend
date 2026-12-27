@@ -1,0 +1,5 @@
+tenant,base_tables_production,base_tables_development,base_tables_match,critical_table,rows_production,rows_development,rows_match
+tenant_system_design,44,44,true,pos_orders,2,2,true
+tenant_system_design,44,44,true,products,11,11,true
+tenant_system_design,44,44,true,customers,3,3,true
+tenant_system_design,44,44,true,einvoices,2,2,true

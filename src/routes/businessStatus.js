@@ -4,21 +4,90 @@
 //   app.use('/api/business-status', authMiddleware, businessStatusRoutes);
 
 import express from 'express';
-import { query } from '../config/database.js';
+import { queryWithConnectionRetry as query } from '../config/database.js';
 import jwt from 'jsonwebtoken';
 import env from '../config/env.js';
+import { quoteTenantSchema } from '../utils/tenantSchema.js';
+import { resolveTenantContext } from '../utils/tenantHelper.js';
+import { getAccessToken } from '../utils/authCookies.js';
+import {
+  getCache,
+  getCacheVersion,
+  setCache,
+} from '../utils/cacheHelper.js';
+import {
+  getNavigationActions,
+  getNavigationFeatures,
+} from '../utils/permissions.js';
+import {
+  coalescePendingRequest,
+  groupNavigationRows,
+} from '../utils/navigationRows.js';
 
 const router = express.Router();
+const NAVIGATION_CACHE_TTL_SECONDS = 600;
+const BUSINESS_STATUS_CACHE_TTL_SECONDS = 600;
+const GLOBAL_NAVIGATION_VERSION_KEY = 'global:navigation:version';
+const pendingNavigationModuleLoads = new Map();
+
+const navigationCacheKey = (
+  businessId,
+  version,
+  globalVersion,
+  userId,
+  role,
+  ownerIdentity = false
+) =>
+  `tenant:${businessId}:nav:v${version}:g${globalVersion}:user:${userId}:role:${encodeURIComponent(role)}${ownerIdentity ? ':owner-read-v1' : ''}:treasury-admin-read-v1`;
+
+async function loadNavigationModules(businessId, schemaName = null) {
+  const loadKey = schemaName
+    ? `schema:${schemaName}`
+    : `business:${businessId}`;
+  const schemaFilter = schemaName
+    ? 'bm.business_id = (SELECT id FROM public.businesses WHERE schema_name = $1)'
+    : 'bm.business_id = $1';
+  const params = [schemaName || businessId];
+  return coalescePendingRequest(
+    pendingNavigationModuleLoads,
+    loadKey,
+    async () => {
+      const { rows } = await query(`
+        SELECT
+          m.id AS module_id,
+          m.code AS module_code,
+          m.name AS module_name,
+          m.icon AS module_icon,
+          m.icon_code AS module_icon_code,
+          m.sort_order AS module_sort_order,
+          f.id AS feature_id,
+          f.code AS feature_code,
+          f.name AS feature_name,
+          f.description AS feature_description,
+          f.icon_code AS feature_icon_code
+        FROM public.business_modules bm
+        JOIN public.modules m ON m.id = bm.module_id
+        LEFT JOIN public.business_features bf
+          ON bf.business_id = bm.business_id
+         AND bf.is_active = TRUE
+        LEFT JOIN public.features f
+          ON f.id = bf.feature_id
+         AND f.module_id = m.id
+        WHERE ${schemaFilter}
+          AND bm.is_active = TRUE
+        ORDER BY m.sort_order ASC, f.name ASC
+      `, params);
+      return groupNavigationRows(rows);
+    }
+  );
+}
 
 // =====================================================
 // Helper para decodificar token
 // =====================================================
 const getUserFromToken = (req) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) return null;
-
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const token = getAccessToken(req);
     if (!token) return null;
 
     const decoded = jwt.verify(token, env.jwt.secret || process.env.JWT_SECRET);
@@ -40,6 +109,32 @@ const getUserFromToken = (req) => {
   }
 };
 
+const isOwnerIdentity = user => user?.isOwner === true ||
+  [user?.userType, user?.roleCode, user?.role]
+    .some(value => typeof value === 'string' && value.toLowerCase() === 'owner');
+const isBusinessAdminRole = role => {
+  const normalized = String(role || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  return /(^|\s)(admin|administrator|administrador)(\s|$)/.test(normalized);
+};
+const isCashierRole = role => [
+  'cashier',
+  'cajero',
+  'cajera',
+  'cashier_clerk',
+].includes(String(role || '').trim().toLowerCase());
+const OWNER_BUSINESS_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const isTenantEmployeeIdentity = user =>
+  !isOwnerIdentity(user) &&
+  (['schema_employee', 'employee', 'business_user'].includes(user?.userType) ||
+    user?.userSource === 'schema');
+
 // =====================================================
 // FUNCIÓN PRINCIPAL: GET /api/business-status/my-status
 // =====================================================
@@ -53,6 +148,157 @@ router.get('/my-status', async (req, res, next) => {
       });
     }
 
+    const requestedBusinessId = req.headers['x-business-id'];
+    const ownerBusinessContextRequested =
+      isOwnerIdentity(user) &&
+      req.headers['x-owner-context'] === 'true' &&
+      Boolean(requestedBusinessId);
+    if (
+      requestedBusinessId &&
+      !ownerBusinessContextRequested &&
+      String(requestedBusinessId) !== String(user.businessId || user.business_id)
+    ) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Business context must match the verified session',
+      });
+    }
+    const businessId = user.businessId || user.business_id || null;
+
+    if (isTenantEmployeeIdentity(user) && businessId) {
+      const { rows: employeeBusinesses } = await query(
+        `SELECT
+           b.id,
+           b.name,
+           b.schema_name,
+           latest_subscription.status AS subscription_status
+         FROM public.businesses b
+         JOIN public.business_users bu
+           ON bu.business_id = b.id
+          AND bu.user_id = $2
+          AND bu.is_active = TRUE
+         LEFT JOIN LATERAL (
+           SELECT s.status
+           FROM public.subscriptions s
+           WHERE s.business_id = b.id
+           ORDER BY s.created_at DESC
+           LIMIT 1
+         ) latest_subscription ON TRUE
+         WHERE b.id = $1
+         LIMIT 1`,
+        [businessId, user.userId]
+      );
+      const employeeBusiness = employeeBusinesses[0];
+
+      if (employeeBusiness?.subscription_status === 'suspended') {
+        const tenantSchema = quoteTenantSchema(employeeBusiness.schema_name);
+        if (
+          !tenantSchema ||
+          (user.schemaName && user.schemaName !== employeeBusiness.schema_name)
+        ) {
+          return res.status(403).json({ ok: false, message: 'Tenant context is invalid' });
+        }
+
+        const { rows: tenantUsers } = await query(
+          `SELECT is_active
+           FROM ${tenantSchema}.users
+           WHERE id = $1
+           LIMIT 1`,
+          [user.userId]
+        );
+        if (!tenantUsers[0] || tenantUsers[0].is_active !== true) {
+          return res.json({
+            ok: true,
+            data: {
+              status: 'inactive',
+              message: 'La cuenta de usuario se encuentra inactiva.',
+              step: 0,
+              user_type: 'schema_employee',
+              user_is_active: false,
+              is_business_owner: false,
+              business_id: employeeBusiness.id,
+              has_business: true,
+              is_active: false
+            }
+          });
+        }
+
+        return res.json({
+          ok: true,
+          data: {
+            status: 'suspended',
+            message: 'El negocio al que deseas acceder se encuentra suspendido. Si deseas habilitar el acceso, comunícate con IDON Control.',
+            step: 0,
+            user_type: 'schema_employee',
+            user_is_active: true,
+            is_business_owner: false,
+            business_id: employeeBusiness.id,
+            business_name: employeeBusiness.name,
+            has_business: true,
+            is_active: false,
+            is_suspended: true,
+            subscription_status: 'suspended'
+          }
+        });
+      }
+    }
+
+    const statusCacheKey = businessId && !isOwnerIdentity(user)
+      ? `tenant:${businessId}:business-status:user:${user.userId}`
+      : null;
+
+    if (statusCacheKey) {
+      try {
+        await resolveTenantContext(req);
+      } catch (error) {
+        if (error.code === 'BUSINESS_USER_INACTIVE') {
+          return res.json({
+            ok: true,
+            data: {
+              status: 'inactive',
+              message: 'Tu cuenta no está activa en este negocio.',
+              step: 0,
+              user_type: user.userType,
+              user_is_active: false,
+              is_business_owner: false,
+              business_id: businessId,
+              has_business: true,
+              is_active: false
+            }
+          });
+        }
+        throw error;
+      }
+
+      const statusVersionKey = `tenant:${businessId}:business-status:version`;
+      const statusVersion = await getCacheVersion(statusVersionKey);
+      const cachedStatus = statusVersion !== null
+        ? await getCache(statusCacheKey)
+        : null;
+      if (
+        cachedStatus !== null &&
+        cachedStatus.version === statusVersion
+      ) {
+        return res.json(cachedStatus.response);
+      }
+
+      const sendJson = res.json.bind(res);
+      res.json = async body => {
+        if (
+          statusVersion !== null &&
+          res.statusCode >= 200 &&
+          res.statusCode < 300
+        ) {
+          await setCache(
+            statusCacheKey,
+            { version: statusVersion, response: body },
+            BUSINESS_STATUS_CACHE_TTL_SECONDS
+          );
+        }
+        return sendJson(body);
+      };
+    }
+
     const userId = user.userId;
     const email = user.email;
 
@@ -64,8 +310,106 @@ router.get('/my-status', async (req, res, next) => {
       schemaName: user.schemaName
     });
 
+    if (isTenantEmployeeIdentity(user) && businessId) {
+      const tenantSchema = quoteTenantSchema(req.schemaName || user.schemaName);
+      if (!tenantSchema) {
+        return res.status(403).json({ ok: false, message: 'Tenant context is invalid' });
+      }
+
+      const { rows: tenantUsers } = await query(
+        `SELECT u.is_active, u.role_id, r.name AS role_name
+         FROM ${tenantSchema}.users u
+         LEFT JOIN ${tenantSchema}.roles r ON r.id = u.role_id
+         WHERE u.id = $1
+         LIMIT 1`,
+        [userId]
+      );
+      if (tenantUsers.length === 0 || !tenantUsers[0].is_active) {
+        return res.json({
+          ok: true,
+          data: {
+            status: 'inactive',
+            message: 'Tu cuenta de usuario está inactiva en el negocio.',
+            step: 0,
+            user_type: 'schema_employee',
+            user_is_active: false,
+            is_business_owner: false,
+            has_business: false,
+            is_active: false
+          }
+        });
+      }
+
+      const { rows: businesses } = await query(
+        `SELECT b.id, b.name, b.slug, b.schema_name, b.is_active,
+                COALESCE(s.status, 'no_subscription') AS subscription_status
+         FROM public.businesses b
+         LEFT JOIN public.subscriptions s ON s.business_id = b.id
+         WHERE b.id = $1 AND b.schema_name = $2
+         ORDER BY s.created_at DESC
+         LIMIT 1`,
+        [businessId, tenantSchema.slice(1, -1)]
+      );
+      const business = businesses[0];
+      if (!business || !business.is_active) {
+        return res.json({
+          ok: true,
+          data: {
+            status: 'inactive',
+            message: 'El negocio no está activo.',
+            step: 0,
+            user_type: 'schema_employee',
+            user_is_active: true,
+            is_business_owner: false,
+            business_id: businessId,
+            schema_name: req.schemaName,
+            has_business: Boolean(business),
+            is_active: false
+          }
+        });
+      }
+
+      const subscriptionStatus = business.subscription_status;
+      const status = subscriptionStatus === 'suspended'
+        ? 'suspended'
+        : subscriptionStatus === 'inactive'
+          ? 'inactive'
+        : subscriptionStatus === 'pending_activation'
+          ? 'provisioned'
+          : 'active';
+      return res.json({
+        ok: true,
+        data: {
+          status,
+          message: status === 'active'
+            ? 'El negocio está activo y tu cuenta tiene acceso.'
+            : 'La suscripción del negocio requiere atención.',
+          step: status === 'active' ? 4 : status === 'inactive' ? 0 : 3,
+          user_type: 'schema_employee',
+          user_is_active: true,
+          is_business_owner: false,
+          business_id: business.id,
+          business_name: business.name,
+          business_slug: business.slug,
+          business_active: business.is_active,
+          schema_name: business.schema_name,
+          role: {
+            id: tenantUsers[0].role_id,
+            name: tenantUsers[0].role_name || 'Sin rol'
+          },
+          branch_id: user.branchId || null,
+          subscription_status: subscriptionStatus,
+          has_business: true,
+          is_active: status === 'active',
+          is_suspended: status === 'suspended',
+          is_pending: status === 'provisioned',
+          is_provisioned: status === 'provisioned'
+        }
+      });
+    }
+
     // ============================================================
-    // PASO 1: VERIFICAR SI EL USUARIO ESTÁ EN public.users (OWNER)
+    // PASO 1: VERIFICAR SI EL USUARIO ESTÁ EN public.users
     // ============================================================
     const { rows: publicUserRows } = await query(`
       SELECT 
@@ -82,15 +426,15 @@ router.get('/my-status', async (req, res, next) => {
     `, [userId, email]);
 
     const isPublicUser = publicUserRows.length > 0;
-    console.log(`📌 Usuario ${isPublicUser ? 'ESTÁ' : 'NO ESTÁ'} en public.users`);
+    console.log(`[BUSINESS-STATUS] Identidad ${isPublicUser ? 'encontrada' : 'no encontrada'} en public.users`);
 
     // ============================================================
-    // CASO 1: USUARIO EN public.users → ES OWNER
+    // CASO 1: USUARIO EN public.users → OWNER O MIEMBRO DE NEGOCIO
     // ============================================================
     if (isPublicUser) {
       const publicUser = publicUserRows[0];
       
-      // ✅ VALIDAR: Verificar si el owner está activo
+      // ✅ VALIDAR: Verificar si la cuenta pública está activa
       if (!publicUser.is_active) {
         return res.json({
           ok: true,
@@ -111,7 +455,93 @@ router.get('/my-status', async (req, res, next) => {
         });
       }
 
-      console.log('👤 Usuario es OWNER (public.users) - Activo:', publicUser.is_active);
+      console.log('[BUSINESS-STATUS] Usuario de public.users activo:', publicUser.is_active);
+
+      if (isOwnerIdentity(user) && requestedBusinessId) {
+        if (!OWNER_BUSINESS_ID_PATTERN.test(String(requestedBusinessId))) {
+          return res.status(400).json({
+            ok: false,
+            error: 'Invalid business id'
+          });
+        }
+
+        const { rows: ownedBusinesses } = await query(
+          `SELECT
+             b.id,
+             b.name,
+             b.slug,
+             b.is_active,
+             latest_subscription.status AS subscription_status,
+             latest_subscription.id AS subscription_id,
+             latest_subscription.suspended_at AS subscription_suspended_at,
+             latest_subscription.next_billing_at,
+             latest_subscription.billing_period,
+             latest_subscription.total_amount,
+             latest_subscription.amount_monthly,
+             latest_subscription.amount_annual,
+             latest_subscription.discount_percentage
+           FROM public.business_users bu
+           JOIN public.businesses b ON b.id = bu.business_id
+           LEFT JOIN LATERAL (
+             SELECT s.id, s.status, s.suspended_at, s.next_billing_at,
+                    s.billing_period, s.total_amount, s.amount_monthly,
+                    s.amount_annual, s.discount_percentage
+             FROM public.subscriptions s
+             WHERE s.business_id = b.id
+             ORDER BY s.created_at DESC
+             LIMIT 1
+           ) latest_subscription ON TRUE
+           WHERE bu.user_id = $1
+             AND bu.business_id = $2
+             AND bu.is_owner = TRUE
+             AND bu.is_active = TRUE
+           LIMIT 1`,
+          [publicUser.id, requestedBusinessId]
+        );
+        const ownedBusiness = ownedBusinesses[0];
+        if (!ownedBusiness) {
+          return res.status(404).json({
+            ok: false,
+            error: 'Owner business not found'
+          });
+        }
+
+        const isSuspended =
+          ownedBusiness.subscription_status === 'suspended' ||
+          ownedBusiness.subscription_status === 'inactive' ||
+          ownedBusiness.is_active === false;
+
+        return res.json({
+          ok: true,
+          data: {
+            status: isSuspended ? 'suspended' : 'active',
+            message: isSuspended
+              ? 'Esta empresa está suspendida por falta de pago.'
+              : 'Esta empresa está activa.',
+            user_type: 'owner',
+            user_is_active: true,
+            is_business_owner: true,
+            business_id: ownedBusiness.id,
+            business_name: ownedBusiness.name,
+            business_slug: ownedBusiness.slug,
+            business_active: ownedBusiness.is_active,
+            business_status: isSuspended ? 'suspended' : 'active',
+            subscription_id: ownedBusiness.subscription_id,
+            subscription_status: ownedBusiness.subscription_status,
+            next_billing_at: ownedBusiness.next_billing_at,
+            billing_period: ownedBusiness.billing_period,
+            total_amount: parseFloat(ownedBusiness.total_amount || 0),
+            amount_monthly: parseFloat(ownedBusiness.amount_monthly || 0),
+            amount_annual: parseFloat(ownedBusiness.amount_annual || 0),
+            discount_percentage: parseFloat(ownedBusiness.discount_percentage || 0),
+            suspension_reason: null,
+            suspended_at: ownedBusiness.subscription_suspended_at || null,
+            has_business: true,
+            is_active: !isSuspended,
+            is_suspended: isSuspended
+          }
+        });
+      }
 
       // ✅ Verificar si es business_owner
       const { rows: ownerRows } = await query(`
@@ -128,7 +558,71 @@ router.get('/my-status', async (req, res, next) => {
       `, [userId, email]);
 
       const isBusinessOwner = ownerRows.length > 0;
-      console.log(`📌 Usuario ${isBusinessOwner ? 'ES' : 'NO ES'} business_owner`);
+      console.log(
+        `[BUSINESS-STATUS] ${isBusinessOwner ? 'business_owner encontrado' : 'sin registro business_owner'} para ${email}`
+      );
+
+      if (!isBusinessOwner) {
+        const { rows: employeeBusinessRows } = await query(`
+          SELECT
+            b.id AS business_id,
+            b.name AS business_name,
+            b.slug AS business_slug,
+            b.is_active AS business_active,
+            b.is_verified,
+            b.schema_name,
+            bu.role_id,
+            r.code AS role_code
+          FROM public.business_users bu
+          JOIN public.businesses b ON b.id = bu.business_id
+          LEFT JOIN public.roles r ON r.id = bu.role_id
+          WHERE bu.user_id = $1
+            AND bu.is_active = TRUE
+            AND b.is_active = TRUE
+            AND b.is_verified = TRUE
+            AND ($2::uuid IS NULL OR bu.business_id = $2)
+          ORDER BY b.name
+          LIMIT 1
+        `, [publicUser.id, user.businessId || null]);
+
+        if (employeeBusinessRows.length > 0) {
+          const employeeBusiness = employeeBusinessRows[0];
+
+          console.log('[BUSINESS-STATUS] Acceso de empleado validado:', {
+            userId: publicUser.id,
+            email,
+            businessId: employeeBusiness.business_id,
+            role: employeeBusiness.role_code
+          });
+
+          return res.json({
+            ok: true,
+            data: {
+              status: 'active',
+              message: 'Tu cuenta tiene acceso activo al negocio.',
+              step: 4,
+              user_type: 'employee',
+              user_is_active: true,
+              is_business_owner: false,
+              business_id: employeeBusiness.business_id,
+              business_name: employeeBusiness.business_name,
+              business_slug: employeeBusiness.business_slug,
+              business_active: employeeBusiness.business_active,
+              is_verified: employeeBusiness.is_verified,
+              schema_name: employeeBusiness.schema_name,
+              role: employeeBusiness.role_code || 'employee',
+              role_id: employeeBusiness.role_id,
+              has_business: true,
+              is_active: true,
+              is_pending: false,
+              is_approved: true,
+              is_rejected: false,
+              is_provisioned: false,
+              is_suspended: false
+            }
+          });
+        }
+      }
 
       // Buscar su solicitud de registro
       const { rows: requestRows } = await query(`
@@ -742,7 +1236,7 @@ router.get('/my-businesses', async (req, res, next) => {
 
     const userId = user.userId;
 
-    if (req.user?.userType === 'schema_employee' || user.schemaName) {
+    if (user.userType === 'schema_employee' || user.userSource === 'schema') {
       const schemaName = user.schemaName;
       const { rows } = await query(`
         SELECT b.id, b.name, b.slug,
@@ -796,33 +1290,78 @@ router.get('/navigation', async (req, res, next) => {
       return res.status(401).json({ ok: false, message: 'No autenticado' });
     }
 
+    const ownerIdentity = isOwnerIdentity(user);
     const userId = user.userId;
+    const context = await resolveTenantContext(req);
+    const businessId = context.businessId;
+    const role = String(user.roleCode || user.role || user.userType || 'unknown');
+    const [navigationVersion, globalNavigationVersion] = await Promise.all([
+      getCacheVersion(`tenant:${businessId}:nav:version`),
+      getCacheVersion(GLOBAL_NAVIGATION_VERSION_KEY),
+    ]);
+    const cacheKey = navigationVersion !== null && globalNavigationVersion !== null
+      ? navigationCacheKey(
+        businessId,
+        navigationVersion,
+        globalNavigationVersion,
+        userId,
+        role,
+        ownerIdentity
+      )
+      : null;
+
+    if (cacheKey) {
+      const cachedNavigation = await getCache(cacheKey);
+      if (cachedNavigation !== null) {
+        return res.json(cachedNavigation);
+      }
+    }
+
+    const sendNavigation = async response => {
+      if (cacheKey) {
+        await setCache(cacheKey, response, NAVIGATION_CACHE_TTL_SECONDS);
+      }
+      return res.json(response);
+    };
 
     // ─── FUNCIÓN PARA CONSTRUIR PÁGINAS (SOLO FEATURES) ───
-    const buildModulePages = (mod, featureRows) => {
+    const buildModulePages = (
+      mod,
+      featureRows,
+      permissions,
+      ownerHasFullAccess = false,
+      extraReadFeatureCodes = []
+    ) => {
       const basePath = `/app/${mod.code}`;
-      
-      // Si tiene features, mostrar SOLO las features
-      if (featureRows.length > 0) {
-        return featureRows.map(f => ({ 
-          id: f.id, 
-          code: f.code, 
-          name: f.name, 
-          path: `${basePath}/${f.code}`, 
-          icon: null, 
-          isFeature: true 
-        }));
-      }
-      
-      // ❌ SI NO TIENE FEATURES, NO DEVOLVER NADA
-      return [];
+
+      return featureRows.flatMap(feature => {
+        const actions = getNavigationActions(permissions, feature, ownerHasFullAccess);
+        if (
+          extraReadFeatureCodes.includes(feature.code) &&
+          !actions.includes('read')
+        ) actions.push('read');
+        if (!actions.includes('read')) return [];
+        return [{
+          id: feature.id,
+          code: feature.code,
+          name: feature.name || feature.code,
+          icon_code: feature.icon_code,
+          path: `${basePath}/${feature.code}`,
+          permissions: {
+            canView: actions.includes('read'),
+            canCreate: actions.includes('create'),
+            canEdit: actions.includes('update'),
+            canDelete: actions.includes('delete'),
+          },
+        }];
+      });
     };
 
     // ── Empleados de esquema (nivel 3) ──────────────────────────────────────
-    if (req.user?.userType === 'schema_employee' || user.schemaName) {
-      const schemaName = user.schemaName;
+    if (isTenantEmployeeIdentity(user)) {
+      const schemaName = context.schemaName;
 
-      let roleId = null, roleName = 'employee', rolePermissions = null;
+      let roleId = null, roleName = 'employee', rolePermissions = [];
       try {
         const { rows: tenantUser } = await query(`
           SELECT u.role_id, r.name AS role_name, r.permissions
@@ -838,53 +1377,64 @@ router.get('/navigation', async (req, res, next) => {
         }
       } catch (e) {}
 
-      let permsByModule = null;
-      if (Array.isArray(rolePermissions) && rolePermissions.length > 0) {
-        permsByModule = {};
-        for (const p of rolePermissions) {
-          permsByModule[p.modulo] = new Set(Array.isArray(p.features) ? p.features : []);
-        }
-      } else if (typeof rolePermissions === 'string') {
-        try {
-          const parsed = JSON.parse(rolePermissions);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            permsByModule = {};
-            for (const p of parsed) {
-              permsByModule[p.modulo] = new Set(Array.isArray(p.features) ? p.features : []);
-            }
-          }
-        } catch {}
-      }
+      const { rows: businessMemberships } = await query(
+        `SELECT bu.is_owner AS "isOwner",
+                r.code AS "roleCode",
+                r.name AS "roleName"
+         FROM public.business_users bu
+         LEFT JOIN public.roles r ON r.id = bu.role_id
+         WHERE bu.business_id = $1 AND bu.user_id = $2 AND bu.is_active = TRUE
+         LIMIT 1`,
+        [context.businessId, userId]
+      );
+      const businessMembership = businessMemberships[0];
+      const notificationAdminAccess = ownerIdentity ||
+        businessMembership?.isOwner === true ||
+        isBusinessAdminRole(businessMembership?.roleCode) ||
+        isBusinessAdminRole(businessMembership?.roleName) ||
+        isBusinessAdminRole(roleName);
+      const cashierTreasuryReadDenied = [
+        businessMembership?.roleCode,
+        businessMembership?.roleName,
+        roleName,
+      ].some(isCashierRole);
 
-      const { rows: allModules } = await query(`
-        SELECT m.id, m.code, m.name, m.icon, m.sort_order
-        FROM public.business_modules bm
-        JOIN public.modules m ON bm.module_id = m.id
-        WHERE bm.business_id = (SELECT id FROM public.businesses WHERE schema_name = $1) 
-        AND bm.is_active = true
-        ORDER BY m.sort_order ASC
-      `, [schemaName]);
-
-      const allowedModules = permsByModule
-        ? allModules.filter(m => permsByModule.hasOwnProperty(m.id))
-        : allModules;
+      const allModules = await loadNavigationModules(null, schemaName);
 
       const menuModules = [];
-      for (const mod of allowedModules) {
-        const { rows: bizFeatures } = await query(`
-          SELECT f.id, f.code, f.name
-          FROM public.business_features bf
-          JOIN public.features f ON bf.feature_id = f.id
-          WHERE bf.business_id = (SELECT id FROM public.businesses WHERE schema_name = $1) 
-          AND f.module_id = $2 AND bf.is_active = true
-          ORDER BY f.name ASC
-        `, [schemaName, mod.id]);
+      for (const mod of allModules) {
+        const bizFeatures = mod.features;
 
-        const allowedFeatures = (permsByModule && permsByModule[mod.id])
-          ? bizFeatures.filter(f => permsByModule[mod.id].has(f.id))
-          : bizFeatures;
+        const notificationFullAccess = mod.code === 'notifications' && notificationAdminAccess;
+        let allowedFeatures = notificationFullAccess
+          ? bizFeatures
+          : getNavigationFeatures(bizFeatures, rolePermissions, ownerIdentity);
+        const treasuryAdminReadFeatures = notificationAdminAccess && mod.code === 'accounting'
+          ? ['treasury.reconcile_business']
+          : [];
+        if (treasuryAdminReadFeatures.length) {
+          const consolidationFeature = bizFeatures.find(feature =>
+            feature.code === 'treasury.reconcile_business'
+          );
+          if (consolidationFeature && !allowedFeatures.some(feature =>
+            feature.code === consolidationFeature.code
+          )) {
+            allowedFeatures = [...allowedFeatures, consolidationFeature];
+          }
+        }
+        if (cashierTreasuryReadDenied) {
+          allowedFeatures = allowedFeatures.filter(feature =>
+            feature.code !== 'treasury.reconcile_business'
+          );
+        }
 
-        const pages = buildModulePages(mod, allowedFeatures);
+        const pages = buildModulePages(
+          mod,
+          allowedFeatures,
+          rolePermissions,
+          ownerIdentity || notificationFullAccess,
+          treasuryAdminReadFeatures
+        );
         // ✅ SOLO agregar módulo si tiene páginas (features)
         if (pages.length > 0) {
           menuModules.push({
@@ -892,124 +1442,124 @@ router.get('/navigation', async (req, res, next) => {
             code: mod.code, 
             name: mod.name, 
             icon: mod.icon,
+            icon_code: mod.icon_code,
             features: allowedFeatures.map(f => f.code),
             pages,
           });
         }
       }
 
-      return res.json({
+      return sendNavigation({
         ok: true,
         data: {
-          role: { id: roleId, code: 'employee', name: roleName },
+          role: { id: roleId, code: roleName.toLowerCase(), name: roleName },
           modules: menuModules,
         },
       });
     }
 
     // ── Dueño / empleado público (nivel 1 y 2) ──────────────────────────────
-    const headerBusinessId = req.headers['x-business-id'] || null;
-    console.log('[NAV] userId:', userId, '| x-business-id header:', headerBusinessId);
-
     let userBiz;
-    let userRolePermissions = null;
+    let userRolePermissions = [];
 
-    if (headerBusinessId) {
-      const { rows } = await query(`
-        SELECT bu.business_id, r.id AS role_id, r.code AS role_code, r.name AS role_name, r.permissions
-        FROM public.business_users bu
-        JOIN public.roles r ON bu.role_id = r.id
-        WHERE bu.user_id = $1 AND bu.business_id = $2
-        LIMIT 1
-      `, [userId, headerBusinessId]);
-      userBiz = rows;
-      if (rows.length > 0) {
-        userRolePermissions = rows[0].permissions;
-      }
-    } else {
-      const { rows } = await query(`
-        SELECT bu.business_id, r.id AS role_id, r.code AS role_code, r.name AS role_name, r.permissions
-        FROM public.business_users bu
-        JOIN public.roles r ON bu.role_id = r.id
-        WHERE bu.user_id = $1
-        LIMIT 1
-      `, [userId]);
-      userBiz = rows;
-      if (rows.length > 0) {
-        userRolePermissions = rows[0].permissions;
-      }
+    const ownerMembershipFilter = ownerIdentity
+      ? 'AND bu.is_owner = TRUE AND bu.is_active = TRUE'
+      : '';
+    const { rows } = await query(`
+      SELECT bu.business_id, bu.is_owner,
+             r.id AS role_id, r.code AS role_code, r.name AS role_name, r.permissions
+      FROM public.business_users bu
+      LEFT JOIN public.roles r ON bu.role_id = r.id
+      WHERE bu.user_id = $1 AND bu.business_id = $2 ${ownerMembershipFilter}
+      LIMIT 1
+    `, [userId, businessId]);
+    userBiz = rows;
+    if (rows.length > 0) {
+      userRolePermissions = rows[0].permissions;
     }
 
     console.log('[NAV] business_id usado:', userBiz[0]?.business_id);
 
     if (userBiz.length === 0) {
-      return res.json({ ok: true, data: { role: null, modules: [] } });
+      return sendNavigation({ ok: true, data: { role: null, modules: [] } });
     }
 
-    const { business_id, role_id, role_code, role_name } = userBiz[0];
+    const { business_id, is_owner, role_id, role_code, role_name } = userBiz[0];
+    const tenantSchema = quoteTenantSchema(context.schemaName);
+    let tenantRoleName = null;
 
-    // ─── SI ES MANAGER O ADMIN, ACCESO TOTAL ──────────────────────────────
-    const isManagerOrAdmin = role_code === 'manager' || role_code === 'admin' || role_code === 'owner';
+    if (tenantSchema) {
+      try {
+        const { rows: tenantRoleRows } = await query(
+          `SELECT r.name AS role_name, r.permissions
+           FROM ${tenantSchema}.users u
+           JOIN ${tenantSchema}.roles r ON r.id = u.role_id
+           WHERE u.id = $1
+           LIMIT 1`,
+          [userId]
+        );
 
-    // ─── OBTENER PERMISOS DEL ROL (solo si no es manager/admin) ──────────
-    let permsByModule = null;
-    if (!isManagerOrAdmin) {
-      if (Array.isArray(userRolePermissions) && userRolePermissions.length > 0) {
-        permsByModule = {};
-        for (const p of userRolePermissions) {
-          permsByModule[p.modulo] = new Set(Array.isArray(p.features) ? p.features : []);
+        if (tenantRoleRows.length > 0) {
+          userRolePermissions = tenantRoleRows[0].permissions;
+          tenantRoleName = tenantRoleRows[0].role_name;
+          console.log('[NAV] Permisos cargados desde el rol del tenant');
         }
-      } else if (typeof userRolePermissions === 'string') {
-        try {
-          const parsed = JSON.parse(userRolePermissions);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            permsByModule = {};
-            for (const p of parsed) {
-              permsByModule[p.modulo] = new Set(Array.isArray(p.features) ? p.features : []);
-            }
-          }
-        } catch {}
+      } catch (error) {
+        console.warn('[NAV] No se pudieron cargar permisos del tenant:', error.message);
       }
     }
 
     // ─── OBTENER MÓDULOS ACTIVOS ──────────────────────────────────────────
-    const { rows: modules } = await query(`
-      SELECT m.id, m.code, m.name, m.icon, m.sort_order
-      FROM public.business_modules bm
-      JOIN public.modules m ON bm.module_id = m.id
-      WHERE bm.business_id = $1 AND bm.is_active = true
-      ORDER BY m.sort_order ASC
-    `, [business_id]);
+    const modules = await loadNavigationModules(business_id);
+    const notificationAdminAccess = ownerIdentity ||
+      is_owner === true ||
+      isBusinessAdminRole(role_code) ||
+      isBusinessAdminRole(role_name) ||
+      isBusinessAdminRole(tenantRoleName);
+    const cashierTreasuryReadDenied = [
+      role_code,
+      role_name,
+      tenantRoleName,
+    ].some(isCashierRole);
 
     console.log('[NAV] Módulos activos:', modules.map(m => m.code));
 
-    // ─── FILTRAR MÓDULOS POR PERMISOS ──────────────────────────────────────
-    let allowedModules = modules;
-    if (!isManagerOrAdmin && permsByModule) {
-      allowedModules = modules.filter(m => permsByModule.hasOwnProperty(m.id));
-      console.log('[NAV] Módulos permitidos por permisos:', allowedModules.map(m => m.code));
-    }
-
     const menuModules = [];
-    for (const mod of allowedModules) {
-      const { rows: featureRows } = await query(`
-        SELECT f.id, f.code, f.name, f.description
-        FROM public.business_features bf
-        JOIN public.features f ON bf.feature_id = f.id
-        WHERE bf.business_id = $1 AND f.module_id = $2 AND bf.is_active = true
-        ORDER BY f.name ASC
-      `, [business_id, mod.id]);
+    for (const mod of modules) {
+      const featureRows = mod.features;
 
       console.log(`[NAV] Módulo ${mod.code} → features: [${featureRows.map(f => f.code).join(', ')}]`);
 
-      // ─── FILTRAR FEATURES POR PERMISOS ──────────────────────────────────
-      let allowedFeatures = featureRows;
-      if (!isManagerOrAdmin && permsByModule && permsByModule[mod.id]) {
-        allowedFeatures = featureRows.filter(f => permsByModule[mod.id].has(f.id));
-        console.log(`[NAV] Features permitidas para ${mod.code}: [${allowedFeatures.map(f => f.code).join(', ')}]`);
+      const notificationFullAccess = mod.code === 'notifications' && notificationAdminAccess;
+      let allowedFeatures = notificationFullAccess
+        ? featureRows
+        : getNavigationFeatures(featureRows, userRolePermissions, ownerIdentity);
+      const treasuryAdminReadFeatures = notificationAdminAccess && mod.code === 'accounting'
+        ? ['treasury.reconcile_business']
+        : [];
+      if (treasuryAdminReadFeatures.length) {
+        const consolidationFeature = featureRows.find(feature =>
+          feature.code === 'treasury.reconcile_business'
+        );
+        if (consolidationFeature && !allowedFeatures.some(feature =>
+          feature.code === consolidationFeature.code
+        )) {
+          allowedFeatures = [...allowedFeatures, consolidationFeature];
+        }
+      }
+      if (cashierTreasuryReadDenied) {
+        allowedFeatures = allowedFeatures.filter(feature =>
+          feature.code !== 'treasury.reconcile_business'
+        );
       }
 
-      const pages = buildModulePages(mod, allowedFeatures);
+      const pages = buildModulePages(
+        mod,
+        allowedFeatures,
+        userRolePermissions,
+        ownerIdentity || notificationFullAccess,
+        treasuryAdminReadFeatures
+      );
       // ✅ SOLO agregar módulo si tiene páginas (features)
       if (pages.length > 0) {
         menuModules.push({
@@ -1017,6 +1567,7 @@ router.get('/navigation', async (req, res, next) => {
           code: mod.code, 
           name: mod.name,
           icon: mod.icon, 
+          icon_code: mod.icon_code,
           features: allowedFeatures.map(f => f.code), 
           pages,
         });
@@ -1025,10 +1576,14 @@ router.get('/navigation', async (req, res, next) => {
 
     console.log('[NAV] Módulos finales:', menuModules.map(m => m.code));
 
-    res.json({
+    return sendNavigation({
       ok: true,
       data: {
-        role: { id: role_id, code: role_code, name: role_name },
+        role: {
+          id: role_id,
+          code: ownerIdentity ? 'owner' : role_code,
+          name: ownerIdentity ? 'Dueño' : role_name,
+        },
         modules: menuModules,
       },
     });

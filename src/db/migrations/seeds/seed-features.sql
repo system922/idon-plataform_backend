@@ -6,6 +6,7 @@
 -- ══════════════════════════════════════════════════════
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'core.dashboard',      'Dashboard principal',          'Panel de resumen del negocio',                    id, FALSE FROM public.modules WHERE code='core' ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'core.retail_dashboard', 'Dashboard Retail',             'Estadísticas del día: ventas, métodos de pago y productos más vendidos', id, FALSE FROM public.modules WHERE code='core' ON CONFLICT (code) DO NOTHING;
+INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'core.dashboardactivos_retornables', 'Dashboard de Agua', 'Panel de distribución y activos retornables', id, FALSE FROM public.modules WHERE code='core' ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'core.users',          'Gestión de usuarios',          'Crear y administrar usuarios del negocio',         id, FALSE FROM public.modules WHERE code='core' ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'core.roles',          'Roles y permisos',             'Configurar roles y permisos por usuario',          id, FALSE FROM public.modules WHERE code='core' ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'core.settings',       'Configuración general',        'Ajustes del negocio, moneda, zona horaria',        id, FALSE FROM public.modules WHERE code='core' ON CONFLICT (code) DO NOTHING;
@@ -225,6 +226,7 @@ INSERT INTO public.features (code, name, description, module_id, is_premium) SEL
 -- NOTIFICATIONS
 -- ══════════════════════════════════════════════════════
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'notifications.push',     'Notificaciones push',          'Alertas push en app móvil o navegador',           id, FALSE FROM public.modules WHERE code='notifications' ON CONFLICT (code) DO NOTHING;
+INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'notifications.email',    'Notificaciones por correo',    'Enviar alertas de IDON Control por correo electrónico', id, TRUE FROM public.modules WHERE code='notifications' ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'notifications.whatsapp', 'Notificaciones por WhatsApp',  'Alertas automáticas por WhatsApp',                id, TRUE  FROM public.modules WHERE code='notifications' ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.features (code, name, description, module_id, is_premium) SELECT 'notifications.scheduled','Notificaciones programadas',   'Programar alertas para fecha y hora específica',   id, TRUE  FROM public.modules WHERE code='notifications' ON CONFLICT (code) DO NOTHING;
 

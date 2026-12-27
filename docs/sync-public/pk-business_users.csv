@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,business_users,true,true,id
+production,business_users,false,true,"business_id,user_id"
+development,business_users,true,true,id
+development,business_users,false,true,"business_id,user_id"

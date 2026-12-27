@@ -1,0 +1,2 @@
+status,sequencename,data_type,start_value,min_value,max_value,increment_by,cycle,cache_size,last_value
+PARTIAL: complete full-row export could not be persisted automatically,,,,,,,,,

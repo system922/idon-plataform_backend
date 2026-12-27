@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+modules,23,24,0,24,0,excluida; intacta,Excluida expresamente; contenido en desarrollo sin cambios.

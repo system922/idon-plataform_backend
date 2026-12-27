@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto';
 import { getClient, query } from '../config/database.js';
 import { authMiddleware, adminMiddleware } from '../middleware/auth.js';
 import { sendGenericEmail } from '../services/crmEmailService.js';
+import { acquireLock, releaseLock } from '../utils/rateLimit.js';
 
 const router = express.Router();
 
@@ -202,6 +203,8 @@ router.post('/enviar-link-email', authMiddleware, adminMiddleware, async (req, r
 router.post('/confirmar', async (req, res) => {
   let client;
   let transactionOpen = false;
+  let lock;
+  let transactionId;
 
   try {
     const {
@@ -212,7 +215,7 @@ router.post('/confirmar', async (req, res) => {
       TransactionStatus,
       StoreId,
     } = req.body || {};
-    const transactionId = typeof TransactionId === 'string' || typeof TransactionId === 'number'
+    transactionId = typeof TransactionId === 'string' || typeof TransactionId === 'number'
       ? String(TransactionId).trim()
       : '';
     const statusCode = Number(StatusCode);
@@ -228,6 +231,16 @@ router.post('/confirmar', async (req, res) => {
     }
     if (!Number.isSafeInteger(amountInCents) || amountInCents < 0) {
       throw new Error('Amount inválido en la notificación de PayPhone');
+    }
+
+    const lockKey = `lock:payphone:callback:${transactionId}`;
+    lock = await acquireLock(lockKey, 120);
+    if (!lock.acquired) {
+      return res.status(409).json({
+        Response: false,
+        ErrorCode: '222',
+        message: 'El callback de pago está en curso',
+      });
     }
 
     client = await getClient();
@@ -367,6 +380,9 @@ router.post('/confirmar', async (req, res) => {
     return payphoneResponse(res, false, '222');
   } finally {
     client?.release();
+    if (lock?.acquired && lock.redisAvailable) {
+      await releaseLock(`lock:payphone:callback:${transactionId}`, lock.ownerId);
+    }
   }
 });
 

@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+business_registration_request_modules,25,0,25,25,0,copiada,25/25 filas insertadas; FKs de solicitud y modulo validadas/remapeadas.

@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+subscription_change_history,,116,0,116,0,solo desarrollo,Tabla exclusiva de desarrollo; no se modifico.

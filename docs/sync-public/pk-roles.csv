@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,roles,true,true,id
+production,roles,false,true,code
+development,roles,true,true,id
+development,roles,false,true,code

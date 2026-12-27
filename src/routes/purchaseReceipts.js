@@ -1,9 +1,27 @@
 // routes/purchaseReceipts.js
 import express from 'express';
-import { query } from '../config/database.js';
+import { createHash, randomUUID } from 'crypto';
+import { getClient, query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { generateReceiptNumber } from '../utils/orderNumberGenerator.js';
+import { applyMovement, changeRawMaterialStock } from '../services/inventoryStockService.js';
+import {
+  assertSufficientBranchBalance,
+  normalizePaymentMethod,
+  registerExpense,
+  resolvePaymentBox
+} from '../services/cashCentralService.js';
+import { emitToBusiness, emitRealtimeOperation } from '../socket.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
+import { resolveBranchScope } from '../utils/branchScope.js';
+import {
+  assertReceiptQuantityWithinPending,
+  assertSupplierIsActive,
+  findSupplierItemAssignment,
+  getActiveCentralWarehouse,
+  resolvePriorReceiptRequest
+} from '../services/purchaseValidation.js';
 
 const router = express.Router();
 
@@ -14,15 +32,15 @@ const router = express.Router();
 /**
  * Actualiza o crea el historial de producto-proveedor (para productos COMMERCIAL)
  */
-async function updateProductSupplierHistory(schema, productId, supplierId, unitCost) {
-  const existing = await query(`
+async function updateProductSupplierHistory(schema, productId, supplierId, unitCost, dbQuery = query) {
+  const existing = await dbQuery(`
     SELECT id, total_orders, last_unit_cost, last_order_date
     FROM "${schema}".product_supplier_history
     WHERE product_id = $1 AND supplier_id = $2
   `, [productId, supplierId]);
 
   if (existing.rows.length > 0) {
-    await query(`
+    await dbQuery(`
       UPDATE "${schema}".product_supplier_history
       SET 
         last_unit_cost = $3,
@@ -32,7 +50,7 @@ async function updateProductSupplierHistory(schema, productId, supplierId, unitC
       WHERE product_id = $1 AND supplier_id = $2
     `, [productId, supplierId, unitCost]);
   } else {
-    await query(`
+    await dbQuery(`
       INSERT INTO "${schema}".product_supplier_history (
         product_id,
         supplier_id,
@@ -47,15 +65,15 @@ async function updateProductSupplierHistory(schema, productId, supplierId, unitC
 /**
  * Actualiza o crea el historial de materia prima-proveedor (para productos MANUFACTURED)
  */
-async function updateRawMaterialSupplierHistory(schema, rawMaterialId, supplierId, unitCost) {
-  const existing = await query(`
+async function updateRawMaterialSupplierHistory(schema, rawMaterialId, supplierId, unitCost, dbQuery = query) {
+  const existing = await dbQuery(`
     SELECT id, total_orders, last_unit_cost, last_order_date
     FROM "${schema}".raw_material_supplier_history
     WHERE raw_material_id = $1 AND supplier_id = $2
   `, [rawMaterialId, supplierId]);
 
   if (existing.rows.length > 0) {
-    await query(`
+    await dbQuery(`
       UPDATE "${schema}".raw_material_supplier_history
       SET 
         last_unit_cost = $3,
@@ -65,7 +83,7 @@ async function updateRawMaterialSupplierHistory(schema, rawMaterialId, supplierI
       WHERE raw_material_id = $1 AND supplier_id = $2
     `, [rawMaterialId, supplierId, unitCost]);
   } else {
-    await query(`
+    await dbQuery(`
       INSERT INTO "${schema}".raw_material_supplier_history (
         raw_material_id,
         supplier_id,
@@ -86,57 +104,57 @@ async function updateRawMaterialSupplierHistory(schema, rawMaterialId, supplierI
  * ✅ SUMA al stock existente: stock = stock + quantity
  * ✅ SOLO columnas que existen en inventory_movements
  */
-async function createProductInventoryMovement(schema, productId, quantity, unitCost, receiptId, receiptNumber, productName) {
-  const productResult = await query(`
-    SELECT COALESCE(stock, 0) as current_stock
-    FROM "${schema}".products
-    WHERE id = $1
-  `, [productId]);
-  
-  const currentStock = Number(productResult.rows[0]?.current_stock || 0);
-  const newStock = currentStock + quantity;
-
-  await query(`
-    INSERT INTO "${schema}".inventory_movements (
-      product_id,
-      type,
-      quantity,
-      unit_cost,
-      notes,
-      applied
-    ) VALUES ($1, 'entrada', $2, $3, $4, true)
-  `, [
+async function createProductInventoryMovement(
+  schema,
+  productId,
+  quantity,
+  unitCost,
+  receiptId,
+  receiptNumber,
+  productName,
+  warehouseId,
+  client,
+) {
+  return applyMovement(client, {
+    schemaName: schema,
     productId,
+    warehouseId,
+    type: 'purchase',
     quantity,
     unitCost,
-    `Recepción #${receiptNumber} - ${productName} (${quantity} unidades) - Stock: ${currentStock} → ${newStock}`
-  ]);
-
-  await query(`
-    UPDATE "${schema}".products
-    SET 
-      stock = $1,
-      unit_cost = $2,
-      updated_at = CURRENT_TIMESTAMP
-    WHERE id = $3
-  `, [newStock, unitCost, productId]);
+    allowCentral: true,
+    referenceType: 'purchase_receipt',
+    referenceId: receiptId,
+    notes: `Recepción #${receiptNumber} - ${productName} (${quantity} unidades)`
+  });
 }
 
 /**
  * Crea movimiento de inventario para materias primas (MANUFACTURED)
  * ✅ SUMA al stock existente: stock = stock + quantity
  */
-async function createRawMaterialInventoryMovement(schema, rawMaterialId, quantity, unitCost, receiptId, receiptNumber, rawMaterialName) {
-  const materialResult = await query(`
-    SELECT COALESCE(stock, 0) as current_stock
-    FROM "${schema}".raw_materials
-    WHERE id = $1
-  `, [rawMaterialId]);
-  
-  const currentStock = Number(materialResult.rows[0]?.current_stock || 0);
-  const newStock = currentStock + quantity;
+async function createRawMaterialInventoryMovement(
+  schema,
+  rawMaterialId,
+  quantity,
+  unitCost,
+  receiptId,
+  receiptNumber,
+  rawMaterialName,
+  warehouseId,
+  client,
+  dbQuery
+) {
+  const stock = await changeRawMaterialStock(client, {
+    schema,
+    rawMaterialId,
+    warehouseId,
+    delta: quantity,
+    unitCost,
+    allowCentral: true
+  });
 
-  await query(`
+  const movement = await dbQuery(`
     INSERT INTO "${schema}".raw_material_movements (
       raw_material_id,
       movement_type,
@@ -145,25 +163,36 @@ async function createRawMaterialInventoryMovement(schema, rawMaterialId, quantit
       current_stock,
       reference_id,
       reference_type,
-      notes
-    ) VALUES ($1, 'entrada', $2, $3, $4, $5, 'purchase_receipt', $6)
+      notes,
+      warehouse_id,
+      unit_cost
+    ) VALUES ($1, 'purchase', $2, $3, $4, $5, 'purchase_receipt', $6, $7, $8)
+    RETURNING id
   `, [
     rawMaterialId,
     quantity,
-    currentStock,
-    newStock,
+    stock.previousTotal,
+    stock.total,
     receiptId,
-    `Recepción #${receiptNumber} - ${rawMaterialName} (${quantity} unidades) - Stock: ${currentStock} → ${newStock}`
+    `Recepción #${receiptNumber} - ${rawMaterialName} (${quantity} unidades) - Stock: ${stock.previousTotal} → ${stock.total}`,
+    warehouseId,
+    unitCost
   ]);
 
-  await query(`
-    UPDATE "${schema}".raw_materials
-    SET 
-      stock = $1,
-      unit_cost = $2,
-      updated_at = CURRENT_TIMESTAMP
-    WHERE id = $3
-  `, [newStock, unitCost, rawMaterialId]);
+  await dbQuery(`
+    INSERT INTO "${schema}".raw_material_fifo_lots (
+      id, raw_material_id, warehouse_id, quantity, remaining_quantity,
+      unit_cost, purchase_date, source_reference, created_at, updated_at
+    )
+    VALUES ($1, $2, $3, $4, $4, $5, CURRENT_DATE, $6, NOW(), NOW())
+  `, [
+    movement.rows[0].id,
+    rawMaterialId,
+    warehouseId,
+    quantity,
+    unitCost,
+    `raw_material_movement:${movement.rows[0].id}`
+  ]);
 }
 
 // ============================================================
@@ -179,6 +208,12 @@ router.get('/', authMiddleware, async (req, res) => {
         pr.*,
         po.order_number,
         s.name as supplier_name,
+        cb.code as cash_central_box_code,
+        cb.name as cash_central_box_name,
+        cb.scope_type as cash_central_scope,
+        cb.branch_id as cash_central_branch_id,
+        ap.balance as pending_balance,
+        ap.status as payable_status,
         (
           SELECT COALESCE(COUNT(*), 0) FROM "${schema}".purchase_receipt_items_comm WHERE receipt_id = pr.id
         ) + (
@@ -192,6 +227,8 @@ router.get('/', authMiddleware, async (req, res) => {
       FROM "${schema}".purchase_receipts pr
       LEFT JOIN "${schema}".purchase_orders po ON pr.purchase_order_id = po.id
       LEFT JOIN "${schema}".suppliers s ON pr.supplier_id = s.id
+      LEFT JOIN "${schema}".accounts_payable ap ON ap.id = pr.accounts_payable_id
+      LEFT JOIN "${schema}".cash_central_boxes cb ON cb.id = pr.cash_central_box_id
       ORDER BY pr.created_at DESC
     `);
     
@@ -220,7 +257,7 @@ router.get('/pending', authMiddleware, async (req, res) => {
         SUM(CASE WHEN poi.received_qty < poi.quantity THEN 1 ELSE 0 END) as pending_items
       FROM "${schema}".purchase_orders po
       JOIN "${schema}".purchase_order_items_comm poi ON po.id = poi.purchase_order_id
-      WHERE po.status = 'approved'
+      WHERE po.status IN ('approved', 'sent')
         AND poi.quantity > poi.received_qty
       GROUP BY po.id, po.order_type
       HAVING SUM(CASE WHEN poi.received_qty < poi.quantity THEN 1 ELSE 0 END) > 0
@@ -236,7 +273,7 @@ router.get('/pending', authMiddleware, async (req, res) => {
         SUM(CASE WHEN poi.received_qty < poi.quantity THEN 1 ELSE 0 END) as pending_items
       FROM "${schema}".purchase_orders po
       JOIN "${schema}".purchase_order_items_man poi ON po.id = poi.purchase_order_id
-      WHERE po.status = 'approved'
+      WHERE po.status IN ('approved', 'sent')
         AND poi.quantity > poi.received_qty
       GROUP BY po.id, po.order_type
       HAVING SUM(CASE WHEN poi.received_qty < poi.quantity THEN 1 ELSE 0 END) > 0
@@ -264,10 +301,37 @@ router.get('/:id', authMiddleware, async (req, res) => {
       SELECT 
         pr.*,
         po.order_number,
-        s.name as supplier_name
+        s.name as supplier_name,
+        cb.code as cash_central_box_code,
+        cb.name as cash_central_box_name,
+        cb.scope_type as cash_central_scope,
+        cb.branch_id as cash_central_branch_id,
+        ap.balance as pending_balance,
+        ap.status as payable_status,
+        COALESCE((
+          SELECT json_agg(json_build_object(
+            'id', pp.id,
+            'payment_date', pp.payment_date,
+            'amount', pp.amount,
+            'payment_method', pp.payment_method,
+            'reference_number', pp.reference_number,
+            'cash_central_box_id', pp.cash_central_box_id,
+            'cash_central_box_code', cb.code,
+            'cash_central_box_name', cb.name,
+            'cash_central_scope', cb.scope_type,
+            'central_movement_id', pp.central_movement_id,
+            'branch_id', pp.branch_id
+          ) ORDER BY pp.payment_date DESC)
+          FROM "${schema}".accounts_payable_payments pp
+          LEFT JOIN "${schema}".cash_central_boxes cb
+            ON cb.id = pp.cash_central_box_id
+          WHERE pp.payable_id = ap.id
+        ), '[]'::json) as payments
       FROM "${schema}".purchase_receipts pr
       LEFT JOIN "${schema}".purchase_orders po ON pr.purchase_order_id = po.id
       LEFT JOIN "${schema}".suppliers s ON pr.supplier_id = s.id
+      LEFT JOIN "${schema}".accounts_payable ap ON ap.id = pr.accounts_payable_id
+      LEFT JOIN "${schema}".cash_central_boxes cb ON cb.id = pr.cash_central_box_id
       WHERE pr.id = $1
     `, [id]);
     
@@ -451,11 +515,21 @@ router.get('/suppliers/raw-material/:rawMaterialId', authMiddleware, async (req,
 // PATCH /api/purchase-receipts/:id/status
 // Actualizar estado de una recepción (para marcar como pagada)
 // ============================================================
-router.patch('/:id/status', authMiddleware, async (req, res) => {
+router.patch(
+  '/:id/status',
+  authMiddleware,
+  requireFeatureAction('suppliers.receiving', 'update'),
+  async (req, res) => {
   try {
     const { id } = req.params;
     const { status, payment_method, payment_reference, paid_at } = req.body;
     const schema = await getSchemaName(req);
+
+    if (status === 'paid') {
+      return res.status(409).json({
+        error: 'Registre el pago mediante POST /purchase-receipts/:id/payments'
+      });
+    }
     
     const validStatuses = ['draft', 'completed', 'paid'];
     if (!validStatuses.includes(status)) {
@@ -515,10 +589,265 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
   }
 });
 
+router.post(
+  '/:id/payments',
+  authMiddleware,
+  requireFeatureAction('suppliers.receiving', 'update'),
+  async (req, res) => {
+    const client = await getClient();
+    let transactionStarted = false;
+    try {
+      const schema = await getSchemaName(req);
+      if (!schema) return res.status(400).json({ error: 'Business context required' });
+
+      const amount = Number(req.body?.amount);
+      if (!Number.isFinite(amount) || amount <= 0 ||
+          Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-8) {
+        return res.status(400).json({ error: 'El monto debe ser mayor que cero y tener máximo dos decimales' });
+      }
+      const paymentMethod = normalizePaymentMethod(
+        req.body?.payment_method ?? req.body?.paymentMethod
+      );
+      const referenceNumber = req.body?.reference_number ??
+        req.body?.payment_reference ?? req.body?.reference ?? null;
+      const idempotencyKey = req.get('Idempotency-Key') ||
+        req.body?.idempotencyKey || randomUUID();
+      if (!/^[A-Za-z0-9._:-]{1,70}$/.test(String(idempotencyKey))) {
+        return res.status(400).json({ error: 'Idempotency-Key inválida' });
+      }
+      const selectedBoxId = req.body?.cash_central_box_id ??
+        req.body?.cashCentralBoxId ?? req.body?.boxId ?? null;
+      const selectedScope = req.body?.cash_central_scope ??
+        req.body?.cashCentralScope ?? req.body?.scope ?? null;
+      const selectedBranchId = req.body?.branch_id ??
+        req.body?.branchId ?? null;
+
+      await client.query('BEGIN');
+      transactionStarted = true;
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        [`${schema}:receipt-payment:${idempotencyKey}`]
+      );
+
+      const receiptResult = await client.query(`
+        SELECT id, receipt_number, status, accounts_payable_id
+        FROM "${schema}".purchase_receipts
+        WHERE id = $1
+        FOR UPDATE
+      `, [req.params.id]);
+      if (!receiptResult.rows.length) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(404).json({ error: 'Recepción no encontrada' });
+      }
+      const receipt = receiptResult.rows[0];
+      if (receipt.status === 'cancelled') {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(409).json({ error: 'No se puede pagar una recepción cancelada' });
+      }
+      if (!receipt.accounts_payable_id) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(409).json({
+          error: 'La recepción no tiene una cuenta por pagar vinculada; revise la migración de Tesorería'
+        });
+      }
+
+      const payableResult = await client.query(`
+        SELECT id, balance, status
+        FROM "${schema}".accounts_payable
+        WHERE id = $1
+        FOR UPDATE
+      `, [receipt.accounts_payable_id]);
+      if (!payableResult.rows.length) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(409).json({ error: 'No se encontró la cuenta por pagar de esta recepción' });
+      }
+      const payable = payableResult.rows[0];
+
+      const priorResult = await client.query(`
+        SELECT pp.id, pp.payable_id, pp.amount, pp.payment_method,
+               pp.reference_number, pp.cash_central_box_id,
+               pp.central_movement_id, pp.branch_id,
+               cb.scope_type, ap.balance
+        FROM "${schema}".accounts_payable_payments pp
+        JOIN "${schema}".accounts_payable ap ON ap.id = pp.payable_id
+        LEFT JOIN "${schema}".cash_central_boxes cb ON cb.id = pp.cash_central_box_id
+        WHERE pp.idempotency_key = $1
+        FOR UPDATE OF pp
+      `, [idempotencyKey]);
+      if (priorResult.rows.length) {
+        const prior = priorResult.rows[0];
+        const payloadMatches =
+          Number(prior.payable_id) === Number(receipt.accounts_payable_id) &&
+          Math.round(Number(prior.amount) * 100) === Math.round(amount * 100) &&
+          prior.payment_method === paymentMethod &&
+          (prior.reference_number || null) === referenceNumber &&
+          (selectedBoxId == null || String(prior.cash_central_box_id) === String(selectedBoxId)) &&
+          (selectedBranchId == null || Number(prior.branch_id) === Number(selectedBranchId)) &&
+          (selectedScope == null || prior.scope_type === selectedScope);
+        if (!payloadMatches) {
+          await client.query('ROLLBACK');
+          transactionStarted = false;
+          return res.status(409).json({ error: 'La clave de idempotencia ya fue usada con otro pago' });
+        }
+        await client.query('COMMIT');
+        transactionStarted = false;
+        return res.json({
+          success: true,
+          idempotent: true,
+          data: {
+            paymentId: prior.id,
+            cashCentralBoxId: prior.cash_central_box_id,
+            centralMovementId: prior.central_movement_id,
+            branchId: prior.branch_id,
+            pendingBalance: Number(prior.balance)
+          }
+        });
+      }
+
+      const pendingBalance = Number(payable.balance);
+      if (payable.status === 'paid' || pendingBalance <= 0) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(409).json({ error: 'Esta cuenta ya ha sido pagada' });
+      }
+      if (amount > pendingBalance) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(400).json({ error: 'El monto excede el saldo pendiente' });
+      }
+
+      const centralBox = await resolvePaymentBox({
+        schemaName: schema,
+        boxId: selectedBoxId,
+        scope: selectedScope,
+        branchId: selectedBranchId,
+        client
+      });
+      const branchId = centralBox?.scope_type === 'branch'
+        ? Number(centralBox.branch_id)
+        : null;
+      if (branchId != null) {
+        await resolveBranchScope(schema, req.user, branchId, (sql, params) =>
+          client.query(sql, params)
+        );
+        await assertSufficientBranchBalance({
+          schemaName: schema,
+          boxId: centralBox.id,
+          paymentMethod,
+          amount,
+          client
+        });
+      }
+
+      const paymentResult = await client.query(`
+        INSERT INTO "${schema}".accounts_payable_payments (
+          payable_id, payment_date, amount, payment_method, reference_number,
+          cash_central_box_id, central_movement_id, branch_id, idempotency_key
+        ) VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8)
+        RETURNING id
+      `, [
+        receipt.accounts_payable_id,
+        req.body?.payment_date || new Date(),
+        amount,
+        paymentMethod,
+        referenceNumber,
+        centralBox?.id || null,
+        branchId,
+        idempotencyKey
+      ]);
+      const paymentId = paymentResult.rows[0].id;
+      let centralMovementId = null;
+      if (centralBox) {
+        const movement = await registerExpense({
+          schemaName: schema,
+          boxId: centralBox.id,
+          branchId,
+          paymentMethod,
+          amount,
+          movementType: 'purchase_payment',
+          sourceType: 'accounts_payable_payment',
+          sourceId: String(paymentId),
+          purchaseReceiptId: receipt.id,
+          userId: req.user?.userId || req.user?.id || null,
+          referenceNumber,
+          notes: `Pago de recepción ${receipt.receipt_number}`,
+          idempotencyKey: `accounts_payable_payment:${paymentId}:${paymentMethod}`
+        }, client);
+        centralMovementId = movement.movementId;
+        await client.query(`
+          UPDATE "${schema}".accounts_payable_payments
+          SET cash_central_box_id = $1, central_movement_id = $2
+          WHERE id = $3
+        `, [centralBox.id, centralMovementId, paymentId]);
+      }
+
+      const balanceAfter = Math.round((pendingBalance - amount) * 100) / 100;
+      const newStatus = balanceAfter === 0 ? 'paid' : 'pending';
+      await client.query(`
+        UPDATE "${schema}".accounts_payable
+        SET paid_amount = paid_amount + $1,
+            balance = balance - $1,
+            status = $2,
+            paid_date = CASE WHEN $2 = 'paid' THEN CURRENT_DATE ELSE paid_date END,
+            updated_at = NOW()
+        WHERE id = $3
+      `, [amount, newStatus, receipt.accounts_payable_id]);
+      await client.query(`
+        UPDATE "${schema}".purchase_receipts
+        SET status = $1,
+            payment_method = $2,
+            payment_reference = $3,
+            cash_central_box_id = $4,
+            central_movement_id = $5,
+            paid_at = CASE WHEN $1 = 'paid' THEN NOW() ELSE NULL END,
+            updated_at = NOW()
+        WHERE id = $6
+      `, [
+        balanceAfter === 0 ? 'paid' : 'completed',
+        paymentMethod,
+        referenceNumber,
+        centralBox?.id || null,
+        centralMovementId,
+        receipt.id
+      ]);
+
+      await client.query('COMMIT');
+      transactionStarted = false;
+      res.status(201).json({
+        success: true,
+        data: {
+          paymentId,
+          cashCentralBoxId: centralBox?.id || null,
+          centralMovementId,
+          branchId,
+          pendingBalance: balanceAfter,
+          idempotent: false
+        }
+      });
+    } catch (err) {
+      if (transactionStarted) await client.query('ROLLBACK').catch(() => {});
+      console.error('Error al registrar pago de recepción:', err);
+      res.status(err.status || 500).json({ error: err.message });
+    } finally {
+      client.release();
+    }
+  }
+);
+
 // ============================================================
 // POST /api/purchase-receipts - CON INVENTARIO COMPLETO Y SOPORTE PARA ABONOS POR PROVEEDOR
 // ============================================================
-router.post('/', authMiddleware, async (req, res) => {
+router.post(
+  '/',
+  authMiddleware,
+  requireFeatureAction('suppliers.receiving', 'create'),
+  async (req, res) => {
+  let client;
+  let transactionStarted = false;
   try {
     const { 
       purchase_order_id, 
@@ -534,7 +863,7 @@ router.post('/', authMiddleware, async (req, res) => {
     } = req.body;
     
     const schema = await getSchemaName(req);
-    const userId = req.user.id;
+    const userId = req.user.userId;
     
     console.log('📦 Recibiendo recepción:', { 
       purchase_order_id, 
@@ -551,11 +880,16 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Orden de compra requerida' });
     }
     
-    if (!supplier_groups || supplier_groups.length === 0) {
+    if (!Array.isArray(supplier_groups) || supplier_groups.length === 0) {
       return res.status(400).json({ error: 'Se requieren grupos de proveedores' });
     }
     
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(purchase_order_id)) {
+      return res.status(400).json({ error: 'ID de orden de compra inválido' });
+    }
+
+    const groupedQuantities = new Map();
     
     for (const group of supplier_groups) {
       if (!group.supplier_id) {
@@ -568,7 +902,7 @@ router.post('/', authMiddleware, async (req, res) => {
         });
       }
       
-      if (!group.items || group.items.length === 0) {
+      if (!Array.isArray(group.items) || group.items.length === 0) {
         return res.status(400).json({ error: `El proveedor ${group.supplier_id} no tiene items` });
       }
       
@@ -584,28 +918,123 @@ router.post('/', authMiddleware, async (req, res) => {
             error: `ID de item inválido: ${item.purchase_order_item_id}` 
           });
         }
+
+        const quantity = Number(item.quantity);
+        const unitCost = Number(item.unit_cost);
+        const lineTotal = Number(item.line_total);
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+          return res.status(400).json({ error: 'Las cantidades recibidas deben ser mayores que cero' });
+        }
+        if (!Number.isFinite(unitCost) || unitCost < 0 || !Number.isFinite(lineTotal) || lineTotal < 0) {
+          return res.status(400).json({ error: 'El costo y el total de cada ítem deben ser válidos' });
+        }
+        groupedQuantities.set(
+          item.purchase_order_item_id,
+          (groupedQuantities.get(item.purchase_order_item_id) || 0) + quantity
+        );
       }
     }
-    
+
+    const payloadHash = createHash('sha256').update(JSON.stringify(req.body)).digest('hex');
+    const suppliedIdempotencyKey = req.get('Idempotency-Key');
+    if (suppliedIdempotencyKey && !/^[A-Za-z0-9._:-]{1,100}$/.test(suppliedIdempotencyKey)) {
+      return res.status(400).json({ error: 'Idempotency-Key inválida' });
+    }
+    const idempotencyKey = suppliedIdempotencyKey || payloadHash;
+
+    client = await getClient();
+    await client.query('BEGIN');
+    transactionStarted = true;
+    const query = (text, params) => client.query(text, params);
+    const rejectTransaction = async (status, error) => {
+      await query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(status).json({ error });
+    };
+
+    const idempotencyInsert = await query(`
+      INSERT INTO "${schema}".purchase_receipt_requests (request_key, purchase_order_id, payload_hash)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (request_key) DO NOTHING
+      RETURNING request_key
+    `, [idempotencyKey, purchase_order_id, payloadHash]);
+    if (idempotencyInsert.rowCount === 0) {
+      const priorRequest = await query(`
+        SELECT purchase_order_id, payload_hash, response
+        FROM "${schema}".purchase_receipt_requests
+        WHERE request_key = $1
+        FOR SHARE
+      `, [idempotencyKey]);
+      let priorResponse;
+      try {
+        priorResponse = resolvePriorReceiptRequest(
+          priorRequest.rows[0],
+          purchase_order_id,
+          payloadHash
+        );
+      } catch (error) {
+        if (error.status === 409) {
+          await query('ROLLBACK');
+          transactionStarted = false;
+          return res.status(409).json({ error: error.message });
+        }
+        throw error;
+      }
+      await query('COMMIT');
+      transactionStarted = false;
+      return res.status(200).json(priorResponse);
+    }
+
     const orderCheck = await query(`
-      SELECT status, order_number, order_type FROM "${schema}".purchase_orders WHERE id = $1
+      SELECT status, order_number, order_type
+      FROM "${schema}".purchase_orders
+      WHERE id = $1
+      FOR UPDATE
     `, [purchase_order_id]);
     
     if (orderCheck.rows.length === 0) {
-      return res.status(404).json({ error: 'Orden no encontrada' });
+      return await rejectTransaction(404, 'Orden no encontrada');
     }
     
     if (orderCheck.rows[0].status !== 'approved') {
-      return res.status(400).json({ 
-        error: `La orden debe estar aprobada para recibir mercadería. Estado actual: ${orderCheck.rows[0].status}` 
-      });
+      return await rejectTransaction(
+        400,
+        `La orden debe estar aprobada para recibir mercadería. Estado actual: ${orderCheck.rows[0].status}`
+      );
     }
-    
-    const orderNumber = orderCheck.rows[0].order_number;
+
     const orderType = orderCheck.rows[0].order_type;
-    const receiptNumber = await generateReceiptNumber(schema);
-    
-    await query('BEGIN');
+    if (!['COMMERCIAL', 'MANUFACTURED'].includes(orderType)) {
+      return await rejectTransaction(400, `Tipo de orden no soportado: ${orderType}`);
+    }
+
+    const centralWarehouseId = await getActiveCentralWarehouse(query, schema);
+
+    for (const [itemId, requestedQuantity] of groupedQuantities) {
+      const table = orderType === 'COMMERCIAL' ? 'purchase_order_items_comm' : 'purchase_order_items_man';
+      const itemCheck = await query(`
+        SELECT quantity, received_qty
+        FROM "${schema}".${table}
+        WHERE id = $1 AND purchase_order_id = $2
+        FOR UPDATE
+      `, [itemId, purchase_order_id]);
+      if (!itemCheck.rows.length) {
+        return await rejectTransaction(400, `El ítem ${itemId} no pertenece a la orden indicada`);
+      }
+      try {
+        assertReceiptQuantityWithinPending(
+          requestedQuantity,
+          itemCheck.rows[0].quantity,
+          itemCheck.rows[0].received_qty
+        );
+      } catch (error) {
+        error.message = `El ítem ${itemId}: ${error.message}`;
+        throw error;
+      }
+    }
+
+    await query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${schema}:purchase-receipt-number`]);
+    const receiptNumber = await generateReceiptNumber(schema, query);
     
     const createdReceipts = [];
     const allProcessedItems = [];
@@ -619,6 +1048,9 @@ router.post('/', authMiddleware, async (req, res) => {
         payment_option: groupPaymentOption,
         payment_method: groupPaymentMethod,
         payment_reference: groupPaymentReference,
+        cash_central_box_id: groupCashCentralBoxId,
+        cash_central_scope: groupCashCentralScope,
+        branch_id: groupPaymentBranchId,
         invoice_number: groupInvoiceNumber,
         due_date: groupDueDate,
         abono_amount: groupAbonoAmount,
@@ -641,18 +1073,22 @@ router.post('/', authMiddleware, async (req, res) => {
       const finalIsPartial = groupIsPartial !== undefined ? groupIsPartial : (is_partial || false);
       
       const supplierCheck = await query(`
-        SELECT id, name FROM "${schema}".suppliers WHERE id = $1 AND is_active = true
+        SELECT id, name FROM "${schema}".suppliers
+        WHERE id = $1 AND is_active = true
+        FOR SHARE
       `, [supplier_id]);
-      
-      if (supplierCheck.rows.length === 0) {
-        throw new Error(`Proveedor ${supplier_id} no encontrado o inactivo`);
-      }
-      
-      const supplierName = supplierCheck.rows[0].name;
+      const supplierName = assertSupplierIsActive(supplierCheck.rows, supplier_id).name;
       const groupTotal = items.reduce((sum, item) => sum + (Number(item.line_total) || 0), 0);
 
       if (!Number.isFinite(finalAbonoAmount) || finalAbonoAmount < 0) {
         throw new Error(`El abono del proveedor ${supplierName} no puede ser negativo o inválido`);
+      }
+      if (Math.abs(finalAbonoAmount * 100 - Math.round(finalAbonoAmount * 100)) > 1e-8) {
+        const error = new Error(
+          `El abono del proveedor ${supplierName} debe tener máximo dos decimales`
+        );
+        error.status = 400;
+        throw error;
       }
 
       if (finalAbonoAmount > groupTotal) {
@@ -677,16 +1113,18 @@ router.post('/', authMiddleware, async (req, res) => {
           receipt_number,
           purchase_order_id,
           supplier_id,
+          destination_warehouse_id,
           notes,
           created_by,
           status,
           total
-        ) VALUES ($1, $2, $3, $4, $5, 'completed', $6)
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'completed', $7)
         RETURNING *
       `, [
         finalReceiptNumber,
         purchase_order_id,
         supplier_id,
+        centralWarehouseId,
         notes || null,
         userId,
         groupTotal
@@ -773,16 +1211,127 @@ router.post('/', authMiddleware, async (req, res) => {
       const accountId = accountResult.rows[0].id;
       
       // Registrar pago si hay abono o pago completo
-      if (paidAmount > 0 && finalPaymentMethod) {
+      let centralBoxId = null;
+      let centralMovementId = null;
+      let normalizedPaymentMethod = null;
+      if (paidAmount > 0) {
+        if (!finalPaymentMethod) {
+          const error = new Error(
+            `El método de pago es obligatorio para el pago/abono del proveedor ${supplierName}`
+          );
+          error.status = 400;
+          throw error;
+        }
+        normalizedPaymentMethod = normalizePaymentMethod(finalPaymentMethod);
+        const centralBox = await resolvePaymentBox({
+          schemaName: schema,
+          boxId: groupCashCentralBoxId ??
+            req.body?.cash_central_box_id ??
+            req.body?.cashCentralBoxId ??
+            req.body?.boxId ??
+            null,
+          scope: groupCashCentralScope ??
+            req.body?.cash_central_scope ??
+            req.body?.cashCentralScope ??
+            req.body?.scope ??
+            null,
+          branchId: groupPaymentBranchId ??
+            req.body?.branch_id ??
+            req.body?.branchId ??
+            null,
+          client
+        });
+        const paymentBranchId = centralBox?.scope_type === 'branch'
+          ? Number(centralBox.branch_id)
+          : null;
+        if (paymentBranchId != null) {
+          await resolveBranchScope(schema, req.user, paymentBranchId, (sql, params) =>
+            query(sql, params)
+          );
+          await assertSufficientBranchBalance({
+            schemaName: schema,
+            boxId: centralBox.id,
+            paymentMethod: normalizedPaymentMethod,
+            amount: paidAmount,
+            client
+          });
+        }
+        if (centralBox) {
+          const centralMovement = await registerExpense({
+            schemaName: schema,
+            boxId: centralBox.id,
+            branchId: paymentBranchId,
+            paymentMethod: normalizedPaymentMethod,
+            amount: paidAmount,
+            movementType: 'purchase_payment',
+            sourceType: 'purchase_receipt',
+            sourceId: String(receipt.id),
+            purchaseReceiptId: receipt.id,
+            userId,
+            referenceNumber: finalPaymentReference || finalReceiptNumber,
+            notes: `Pago de recepción ${finalReceiptNumber}`,
+            idempotencyKey: `purchase_receipt:${receipt.id}:${normalizedPaymentMethod}:${paidAmount.toFixed(2)}`
+          }, client);
+          centralBoxId = centralBox.id;
+          centralMovementId = centralMovement.movementId;
+        }
+
         await query(`
           INSERT INTO "${schema}".accounts_payable_payments (
             payable_id,
             payment_date,
             amount,
             payment_method,
-            reference_number
-          ) VALUES ($1, NOW(), $2, $3, $4)
-        `, [accountId, paidAmount, finalPaymentMethod, finalPaymentReference || null]);
+            reference_number,
+            cash_central_box_id,
+            central_movement_id,
+            branch_id,
+            idempotency_key
+          ) VALUES ($1, NOW(), $2, $3, $4, $5, $6, $7, $8)
+        `, [
+          accountId,
+          paidAmount,
+          normalizedPaymentMethod,
+          finalPaymentReference || null,
+          centralBoxId,
+          centralMovementId,
+          paymentBranchId,
+          `purchase_receipt:${receipt.id}:${normalizedPaymentMethod}:${paidAmount.toFixed(2)}`
+        ]);
+
+        await query(`
+          UPDATE "${schema}".purchase_receipts
+          SET accounts_payable_id = $1,
+              cash_central_box_id = $2,
+              central_movement_id = $3,
+              payment_method = $4,
+              payment_reference = $5,
+              paid_at = CASE WHEN $6::boolean THEN NOW() ELSE paid_at END,
+              updated_at = NOW()
+          WHERE id = $7
+        `, [
+          accountId,
+          centralBoxId,
+          centralMovementId,
+          normalizedPaymentMethod,
+          finalPaymentReference || null,
+          balance === 0,
+          receipt.id
+        ]);
+        Object.assign(receipt, {
+          accounts_payable_id: accountId,
+          cash_central_box_id: centralBoxId,
+          central_movement_id: centralMovementId,
+          payment_method: normalizedPaymentMethod,
+          payment_reference: finalPaymentReference || null
+        });
+      } else {
+        await query(`
+          UPDATE "${schema}".purchase_receipts
+          SET accounts_payable_id = $1, updated_at = NOW()
+          WHERE id = $2
+        `, [accountId, receipt.id]);
+        receipt.accounts_payable_id = accountId;
       }
       
       // Si el saldo es 0, marcar como pagada
@@ -803,14 +1352,14 @@ router.post('/', authMiddleware, async (req, res) => {
               paid_at = NOW(),
               updated_at = NOW()
           WHERE id = $3
-        `, [finalPaymentMethod || 'cash', finalPaymentReference || null, receipt.id]);
+        `, [normalizedPaymentMethod || 'cash', finalPaymentReference || null, receipt.id]);
       } else if (isPaidNow && hasAbono) {
         await query(`
           UPDATE "${schema}".purchase_receipts
           SET notes = COALESCE(notes || '', '') || ' Abono parcial de ' || $1 || ' registrado.',
               updated_at = NOW()
           WHERE id = $2
-        `, [money(paidAmount), receipt.id]);
+        `, [Number(paidAmount).toFixed(2), receipt.id]);
       }
       
       console.log(`💰 Cuenta por pagar: ${accountInvoiceNumber} - ${supplierName} - Total: $${groupTotal} - Pagado: $${paidAmount} - Saldo: $${balance}`);
@@ -843,8 +1392,9 @@ router.post('/', authMiddleware, async (req, res) => {
               p.barcode
             FROM "${schema}".purchase_order_items_comm poi
             LEFT JOIN "${schema}".products p ON poi.product_id = p.id
-            WHERE poi.id = $1
-          `, [itemId]);
+            WHERE poi.id = $1 AND poi.purchase_order_id = $2
+            FOR UPDATE OF poi
+          `, [itemId, purchase_order_id]);
           
           if (result.rows.length === 0) {
             throw new Error(`Item de orden ${itemId} no encontrado en purchase_order_items_comm`);
@@ -870,8 +1420,9 @@ router.post('/', authMiddleware, async (req, res) => {
             FROM "${schema}".purchase_order_items_man poi
             LEFT JOIN "${schema}".products p ON poi.product_id = p.id
             LEFT JOIN "${schema}".raw_materials rm ON poi.raw_material_id = rm.id
-            WHERE poi.id = $1
-          `, [itemId]);
+            WHERE poi.id = $1 AND poi.purchase_order_id = $2
+            FOR UPDATE OF poi
+          `, [itemId, purchase_order_id]);
           
           if (result.rows.length === 0) {
             throw new Error(`Item de orden ${itemId} no encontrado en purchase_order_items_man`);
@@ -945,12 +1496,11 @@ router.post('/', authMiddleware, async (req, res) => {
         let supplierItemId = null;
         
         if (orderType === 'COMMERCIAL') {
-          const checkResult = await query(`
-            SELECT id FROM "${schema}".purchase_order_item_suppliers
-            WHERE item_comm_id = $1 AND supplier_id = $2
-          `, [itemCommId, supplier_id]);
+          const checkResult = await findSupplierItemAssignment(
+            query, schema, orderType, itemCommId, supplier_id
+          );
           
-          if (checkResult.rows.length > 0) {
+          if (checkResult) {
             const updateResult = await query(`
               UPDATE "${schema}".purchase_order_item_suppliers
               SET 
@@ -993,12 +1543,11 @@ router.post('/', authMiddleware, async (req, res) => {
           }
           
         } else if (orderType === 'MANUFACTURED') {
-          const checkResult = await query(`
-            SELECT id FROM "${schema}".purchase_order_item_suppliers
-            WHERE item_man_id = $1 AND supplier_id = $2
-          `, [itemManId, supplier_id]);
+          const checkResult = await findSupplierItemAssignment(
+            query, schema, orderType, itemManId, supplier_id
+          );
           
-          if (checkResult.rows.length > 0) {
+          if (checkResult) {
             const updateResult = await query(`
               UPDATE "${schema}".purchase_order_item_suppliers
               SET 
@@ -1076,9 +1625,9 @@ router.post('/', authMiddleware, async (req, res) => {
         }
         
         if (orderType === 'COMMERCIAL') {
-          await updateProductSupplierHistory(schema, productId, supplier_id, unitCost);
+          await updateProductSupplierHistory(schema, productId, supplier_id, unitCost, query);
         } else {
-          await updateRawMaterialSupplierHistory(schema, rawMaterialId, supplier_id, unitCost);
+          await updateRawMaterialSupplierHistory(schema, rawMaterialId, supplier_id, unitCost, query);
         }
         
         if (orderType === 'COMMERCIAL') {
@@ -1089,25 +1638,29 @@ router.post('/', authMiddleware, async (req, res) => {
             unitCost,
             receipt.id,
             finalReceiptNumber,
-            productName || 'Producto sin nombre'
+            productName || 'Producto sin nombre',
+            centralWarehouseId,
+            client
           );
 
-          // 🔥 2. CREAR LOTE FIFO
+          // A receipt lot is tied to the warehouse where the goods were received.
           await query(`
             INSERT INTO "${schema}".fifo_lots (
               product_id,
               purchase_receipt_id,
               purchase_order_item_comm_id,
+              warehouse_id,
               quantity,
               remaining_quantity,
               unit_cost,
               purchase_date,
               is_active
-            ) VALUES ($1, $2, $3, $4, $4, $5, CURRENT_DATE, true)
+            ) VALUES ($1, $2, $3, $4, $5, $5, $6, CURRENT_DATE, true)
           `, [
             productId,
             receipt.id,
             itemCommId,
+            centralWarehouseId,
             quantity,
             unitCost
           ]);
@@ -1120,7 +1673,10 @@ router.post('/', authMiddleware, async (req, res) => {
             unitCost,
             receipt.id,
             finalReceiptNumber,
-            rawMaterialName || 'Materia prima sin nombre'
+            rawMaterialName || 'Materia prima sin nombre',
+            centralWarehouseId,
+            client,
+            query
           );
         }
         
@@ -1168,39 +1724,70 @@ router.post('/', authMiddleware, async (req, res) => {
       `, [purchase_order_id]);
     }
     
-    await query('COMMIT');
-    
-    try {
-      const businessId = req.headers['x-business-id'] || req.user?.businessId;
-      if (businessId && global.io) {
-        global.io.to(`business:${businessId}`).emit('data_changed', {
-          entity: 'purchase',
-          action: 'receipt_created',
-          data: { 
-            receipts: createdReceipts.length,
-            items: allProcessedItems.length
-          }
-        });
-      }
-    } catch (socketError) {
-      console.warn('⚠️ Error al emitir evento socket:', socketError.message);
-    }
-    
-    res.status(201).json({
+    const responseBody = {
       success: true,
       receipts: createdReceipts,
       items_processed: allProcessedItems.length,
       message: `Se crearon ${createdReceipts.length} recepción(es) para ${allProcessedItems.length} items - INVENTARIO ACTUALIZADO`,
       pending_items: pendingCount
-    });
+    };
+    await query(`
+      UPDATE "${schema}".purchase_receipt_requests
+      SET response = $2::jsonb, completed_at = NOW()
+      WHERE request_key = $1
+    `, [idempotencyKey, JSON.stringify(responseBody)]);
+    await query('COMMIT');
+    transactionStarted = false;
+    
+    try {
+      const businessId = req.businessId || req.user?.businessId;
+      if (businessId) {
+        emitRealtimeOperation({
+          businessId,
+          operation: 'receipt',
+          action: 'created',
+          context: {
+            purchaseOrderId: purchase_order_id,
+            receiptIds: createdReceipts.map(receipt => receipt.id)
+          }
+        });
+        const eventId = randomUUID();
+        for (const entity of [
+          'purchase_receipts',
+          'purchase_orders',
+          'inventory',
+          'movements',
+          'suppliers',
+          'reports'
+        ]) {
+          emitToBusiness(businessId, 'data_changed', {
+            eventId,
+            entity,
+            action: 'receipt_created'
+          });
+        }
+      }
+    } catch (socketError) {
+      console.warn('⚠️ Error al emitir evento socket:', socketError.message);
+    }
+    
+    res.status(201).json(responseBody);
     
   } catch (err) {
-    await query('ROLLBACK');
+    if (client && transactionStarted) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('❌ Rollback de recepción falló:', rollbackError);
+      }
+    }
     console.error('❌ Error en POST /purchase-receipts:', err);
-    res.status(500).json({ 
+    res.status(err.status || 500).json({
       error: err.message,
       stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
     });
+  } finally {
+    if (client) client.release();
   }
 });
 
@@ -1208,7 +1795,11 @@ router.post('/', authMiddleware, async (req, res) => {
 // DELETE /api/purchase-receipts/:id
 // Eliminar una recepción (solo si está en draft)
 // ============================================================
-router.delete('/:id', authMiddleware, async (req, res) => {
+router.delete(
+  '/:id',
+  authMiddleware,
+  requireFeatureAction('suppliers.receiving', 'delete'),
+  async (req, res) => {
   try {
     const { id } = req.params;
     const schema = await getSchemaName(req);

@@ -1,0 +1,27 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,admin_users,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,admin_users,email,varchar,character varying,NO,,NO,,NEVER
+production,admin_users,first_name,varchar,character varying,NO,,NO,,NEVER
+production,admin_users,last_name,varchar,character varying,NO,,NO,,NEVER
+production,admin_users,password_hash,varchar,character varying,NO,,NO,,NEVER
+production,admin_users,role,varchar,character varying,YES,'admin'::character varying,NO,,NEVER
+production,admin_users,permissions,jsonb,jsonb,YES,'[]'::jsonb,NO,,NEVER
+production,admin_users,is_active,bool,boolean,YES,true,NO,,NEVER
+production,admin_users,last_login_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,admin_users,login_attempts,int4,integer,YES,0,NO,,NEVER
+production,admin_users,locked_until,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,admin_users,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,admin_users,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,admin_users,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,admin_users,email,varchar,character varying,NO,,NO,,NEVER
+development,admin_users,first_name,varchar,character varying,NO,,NO,,NEVER
+development,admin_users,last_name,varchar,character varying,NO,,NO,,NEVER
+development,admin_users,password_hash,varchar,character varying,NO,,NO,,NEVER
+development,admin_users,role,varchar,character varying,YES,'admin'::character varying,NO,,NEVER
+development,admin_users,permissions,jsonb,jsonb,YES,'[]'::jsonb,NO,,NEVER
+development,admin_users,is_active,bool,boolean,YES,true,NO,,NEVER
+development,admin_users,last_login_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,admin_users,login_attempts,int4,integer,YES,0,NO,,NEVER
+development,admin_users,locked_until,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,admin_users,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,admin_users,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

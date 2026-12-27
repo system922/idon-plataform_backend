@@ -1,0 +1,21 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,business_owners,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,business_owners,user_id,uuid,uuid,NO,,NO,,NEVER
+production,business_owners,first_name,varchar,character varying,NO,,NO,,NEVER
+production,business_owners,last_name,varchar,character varying,YES,,NO,,NEVER
+production,business_owners,email,varchar,character varying,NO,,NO,,NEVER
+production,business_owners,phone,varchar,character varying,YES,,NO,,NEVER
+production,business_owners,document_type,varchar,character varying,YES,'cedula'::character varying,NO,,NEVER
+production,business_owners,document_number,varchar,character varying,YES,,NO,,NEVER
+production,business_owners,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,business_owners,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,business_owners,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,business_owners,user_id,uuid,uuid,NO,,NO,,NEVER
+development,business_owners,first_name,varchar,character varying,NO,,NO,,NEVER
+development,business_owners,last_name,varchar,character varying,YES,,NO,,NEVER
+development,business_owners,email,varchar,character varying,NO,,NO,,NEVER
+development,business_owners,phone,varchar,character varying,YES,,NO,,NEVER
+development,business_owners,document_type,varchar,character varying,YES,'cedula'::character varying,NO,,NEVER
+development,business_owners,document_number,varchar,character varying,YES,,NO,,NEVER
+development,business_owners,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,business_owners,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

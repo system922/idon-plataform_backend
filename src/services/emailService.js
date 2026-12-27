@@ -88,6 +88,91 @@ export async function sendInvoiceEmail(inv, pdfBuf, to, businessName) {
   return data;
 }
 
+export async function sendCreditDebitNoteEmail({
+  note,
+  pdfBuf,
+  to,
+  businessName,
+  documentType,
+  userId,
+}) {
+  const isCreditNote = documentType === 'credit_note';
+  if (!isCreditNote && documentType !== 'debit_note') {
+    throw new Error('Tipo de comprobante no soportado');
+  }
+  if (note?.status !== 'autorizada' || !note?.signed_xml || !note?.access_key) {
+    throw new Error('Solo se pueden enviar comprobantes autorizados con XML firmado');
+  }
+  if (!Buffer.isBuffer(pdfBuf) || pdfBuf.length === 0) {
+    throw new Error('El PDF autorizado no está disponible');
+  }
+
+  const label = isCreditNote ? 'Nota de Crédito' : 'Nota de Débito';
+  const number = isCreditNote ? note.credit_note_number : note.debit_note_number;
+  const safeNumber = String(number || note.id).replace(/[\\/:*?"<>|]/g, '_');
+  const safeBusinessName = escapeHtml(businessName || 'Empresa');
+  const safeSubjectBusinessName = String(businessName || 'Empresa')
+    .replace(/[\r\n]+/g, ' ')
+    .slice(0, 200);
+  const safeCustomerName = escapeHtml(note.customer_name || 'Cliente');
+  const safeEmail = String(to || '').trim();
+  const xmlBuf = Buffer.isBuffer(note.signed_xml)
+    ? note.signed_xml
+    : Buffer.from(note.signed_xml, 'utf8');
+
+  const { data, error } = await resend.emails.send({
+    from: FROM,
+    to: [safeEmail],
+    subject: `${label} Electrónica ${safeNumber} — ${safeSubjectBusinessName}`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#1e293b">
+        <h2>${safeBusinessName}</h2>
+        <p>Estimado/a <strong>${safeCustomerName}</strong>:</p>
+        <p>Se adjuntan el PDF y el XML firmado de su ${label.toLowerCase()} autorizada por el SRI.</p>
+        <p><strong>Número:</strong> ${escapeHtml(safeNumber)}<br>
+        <strong>Clave de acceso:</strong> ${escapeHtml(note.access_key)}<br>
+        <strong>Total:</strong> $${Number(note.total || 0).toFixed(2)}</p>
+      </div>`,
+    attachments: [
+      {
+        filename: `${isCreditNote ? 'NOTA-CREDITO' : 'NOTA-DEBITO'}-${safeNumber}.pdf`,
+        content: pdfBuf.toString('base64'),
+        content_type: 'application/pdf',
+      },
+      {
+        filename: `${isCreditNote ? 'NOTA-CREDITO' : 'NOTA-DEBITO'}-${safeNumber}.xml`,
+        content: xmlBuf.toString('base64'),
+        content_type: 'application/xml',
+      },
+    ],
+  });
+
+  if (error) {
+    logger.error({ err: error, documentType, documentId: note.id, userId }, 'Electronic document email error');
+    throw new Error(error.message || 'Error al enviar correo');
+  }
+
+  logger.info({
+    emailId: data?.id,
+    to: safeEmail,
+    documentType,
+    documentId: note.id,
+    documentNumber: safeNumber,
+    userId,
+  }, 'Authorized electronic document email sent');
+  return data;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]);
+}
+
 /**
  * Envía un correo a múltiples destinatarios (campañas / notificaciones programadas).
  * @param {{ recipients: string[], subject: string, html: string }} opts

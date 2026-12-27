@@ -116,6 +116,7 @@ export const saveOdontograma = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'odontogramas',
         action: 'CREATE',
         record_id: odontograma.id,
@@ -156,6 +157,7 @@ export const updateOdontograma = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'odontogramas',
         action: 'UPDATE',
         record_id: odontograma.id,
@@ -195,6 +197,7 @@ export const remove = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'odontogramas',
         action: 'DELETE',
         record_id: id,

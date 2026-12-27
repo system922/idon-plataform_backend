@@ -27,6 +27,7 @@ export async function getRecipeIngredientsFlat(schema, recipeId, multiplier = 1,
       ri.raw_material_id,
       ri.quantity,
       ri.unit,
+      ri.conversion_factor,
       ri.unit_cost,
       ri.total_cost,
       rm.name AS raw_material_name,
@@ -41,6 +42,10 @@ export async function getRecipeIngredientsFlat(schema, recipeId, multiplier = 1,
 
   for (const item of rows) {
     const quantity = Number(item.quantity) * multiplier;
+    const conversionFactor = item.conversion_factor == null ? 1 : Number(item.conversion_factor);
+    if (!Number.isFinite(conversionFactor) || conversionFactor <= 0) {
+      throw new Error(`Factor de conversión inválido para la materia prima ${item.raw_material_name || item.raw_material_id}`);
+    }
 
     if (item.is_composite && item.sub_recipe_id) {
       // Es una sub-receta → obtener sus ingredientes recursivamente
@@ -56,7 +61,7 @@ export async function getRecipeIngredientsFlat(schema, recipeId, multiplier = 1,
       result.push({
         ...item,
         quantity: quantity,
-        total_cost: quantity * Number(item.unit_cost),
+        total_cost: quantity / conversionFactor * Number(item.unit_cost),
         // Indicar de dónde viene (para trazabilidad)
         source_recipe_id: item.recipe_id,
         source_recipe_name: null // Se puede obtener después

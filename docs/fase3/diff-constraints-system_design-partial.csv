@@ -1,0 +1,7 @@
+schema,table,constraint,constraint_type,diff_status,provisioner_definition,historical_snapshot,notes
+tenant_system_design,pos_orders,pos_orders_print_status_check,CHECK,missing_in_snapshot,"CHECK (print_status IN ('pending','claimed','printing','printed','failed','retry_pending','ambiguous'))",absent,Historical constraints CSV is incomplete
+tenant_system_design,pos_orders,pos_orders_print_retry_count_check,CHECK,missing_in_snapshot,CHECK (print_retry_count >= 0),absent,Historical constraints CSV is incomplete
+tenant_system_design,pos_orders,pos_orders_print_consistency_check,CHECK,missing_in_snapshot,"CHECK ((print_status = 'printed') = printed)",absent,Historical constraints CSV is incomplete
+tenant_system_design,pos_orders,pos_orders_collaborator_id_fkey,FOREIGN KEY,missing_in_snapshot,"FOREIGN KEY (collaborator_id) REFERENCES employees(id) ON DELETE SET NULL",absent,Requires provisioner column collaborator_id
+tenant_system_design,pos_orders,pos_orders_branch_id_fkey,FOREIGN KEY,missing_in_snapshot,"FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL",absent,Historical constraints CSV is incomplete
+tenant_system_design,pos_orders,pos_orders_emission_point_id_fkey,FOREIGN KEY,missing_in_snapshot,"FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL",absent,Historical constraints CSV is incomplete

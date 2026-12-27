@@ -1,0 +1,5 @@
+tenant,base_tables_production,base_tables_development,base_tables_match,critical_table,rows_production,rows_development,rows_match
+tenant_restaurante_de_asados_mileika_2,39,39,true,pos_orders,37,37,true
+tenant_restaurante_de_asados_mileika_2,39,39,true,products,4,4,true
+tenant_restaurante_de_asados_mileika_2,39,39,true,customers,6,6,true
+tenant_restaurante_de_asados_mileika_2,39,39,true,einvoices,31,31,true

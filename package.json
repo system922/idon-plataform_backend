@@ -1,7 +1,7 @@
 {
   "name": "idon-backend",
   "version": "1.0.0",
-  "description": "Backend API para IDON - Sistema multi-tenant SaaS",
+  "description": "BACKEND IDON CONTROL",
   "main": "src/index.js",
   "type": "module",
   "scripts": {
@@ -9,7 +9,9 @@
     "dev": "nodemon src/index.js",
     "migrate:control-plane": "node src/db/migrate.js control-plane",
     "migrate:tenant": "node src/db/migrate.js tenant",
+    "migrate:tenant:target": "node src/db/migrate.js tenant-target",
     "migrate:all": "node src/db/migrate.js all",
+    "test": "node --test test/*.test.js src/services/*.test.js",
     "seed": "node src/db/seed.js",
     "postinstall": "node scripts/patch-osodreamer.js"
   },
@@ -21,6 +23,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@upstash/redis": "^1.41.1",
     "axios": "^1.21.0",
     "bcrypt": "^5.1.0",
     "bcryptjs": "^3.0.3",
@@ -35,6 +38,7 @@
     "joi": "^17.11.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.1.1",
+    "node-forge": "^1.4.5",
     "node-printer": "^1.0.4",
     "node-schedule": "^2.1.1",
     "osodreamer-sri-xml-signer": "^0.3.0",
@@ -49,7 +53,8 @@
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
-    "nodemon": "^3.0.2"
+    "nodemon": "^3.0.2",
+    "xmllint-wasm": "^5.3.0"
   },
   "overrides": {}
 }

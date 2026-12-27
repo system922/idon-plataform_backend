@@ -6,6 +6,24 @@ import pool, { getClient, query } from '../config/database.js';
 import logger from '../utils/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const tenantSchemaPattern = /^tenant_[A-Za-z0-9_]{1,56}$/;
+const moduleNamePattern = /^[A-Za-z0-9_-]+$/;
+const migrationFilePattern = /^\d{5}-[A-Za-z0-9_-]+\.sql$/;
+
+function assertTenantSchemaName(schemaName) {
+  if (typeof schemaName !== 'string' || !tenantSchemaPattern.test(schemaName)) {
+    throw new Error('A valid tenant schema name is required');
+  }
+}
+
+export function replaceTenantSchema(sql, schemaName) {
+  assertTenantSchemaName(schemaName);
+  const processedSql = sql.replace(/{SCHEMA}/g, schemaName);
+  if (processedSql.includes('{SCHEMA}')) {
+    throw new Error('Unresolved tenant schema placeholder');
+  }
+  return processedSql;
+}
 
 // Helper para verificar existencia de directorio
 const exists = async (p) => {
@@ -17,35 +35,30 @@ const exists = async (p) => {
 // OBTENER MÓDULOS ACTIVOS DEL TENANT
 // ============================================================
 const getActiveModules = async (schemaName) => {
-  try {
-    // Verificar si el tenant tiene la tabla business_modules en el schema public
-    const result = await query(`
-      SELECT m.code 
-      FROM public.business_modules bm
-      JOIN public.modules m ON bm.module_id = m.id
-      JOIN public.businesses b ON bm.business_id = b.id
-      WHERE b.schema_name = $1 AND bm.is_active = true
-    `, [schemaName]);
-    
-    const modules = result.rows.map(row => row.code);
-    logger.info(`Módulos activos para ${schemaName}: ${modules.join(', ')}`);
-    return modules;
-  } catch (error) {
-    logger.warn(`No se pudo obtener módulos activos para ${schemaName}, usando core solamente:`, error.message);
-    return ['core'];
-  }
+  const result = await query(`
+    SELECT m.code
+    FROM public.business_modules bm
+    JOIN public.modules m ON bm.module_id = m.id
+    JOIN public.businesses b ON bm.business_id = b.id
+    WHERE b.schema_name = $1 AND bm.is_active = true
+  `, [schemaName]);
+
+  const modules = result.rows.map(row => row.code);
+  logger.info(`Módulos activos para ${schemaName}: ${modules.join(', ')}`);
+  return modules;
 };
 
 // ============================================================
 // MIGRAR TENANT - SOLO MÓDULOS ACTIVOS
 // ============================================================
 export const migrateTenant = async (schemaName) => {
+  assertTenantSchemaName(schemaName);
   const client = await getClient();
   try {
     await client.query('BEGIN');
     
     // Crear schema si no existe
-    await client.query(`CREATE SCHEMA IF NOT EXISTS ${schemaName}`);
+    await client.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
     
     // Obtener módulos activos del tenant
     const activeModules = await getActiveModules(schemaName);
@@ -72,6 +85,8 @@ export const migrateTenant = async (schemaName) => {
 // MIGRAR MÓDULO ESPECÍFICO DEL TENANT
 // ============================================================
 export const migrateTenantModule = async (client, schemaName, moduleName) => {
+  assertTenantSchemaName(schemaName);
+  if (!moduleNamePattern.test(moduleName)) throw new Error('Invalid tenant module name');
   const moduleDir = path.join(__dirname, 'migrations', 'tenant', moduleName);
   
   // Verificar si el directorio del módulo existe
@@ -96,16 +111,11 @@ export const migrateTenantModule = async (client, schemaName, moduleName) => {
     `);
 
     // Obtener migraciones ya aplicadas
-    let applied = new Set();
-    try {
-      const { rows } = await client.query(
-        `SELECT version FROM "${schemaName}".schema_migrations WHERE module = $1`,
-        [moduleName]
-      );
-      applied = new Set(rows.map(r => r.version));
-    } catch {
-      // Si la tabla no existe, se creó arriba
-    }
+    const { rows: appliedRows } = await client.query(
+      `SELECT version FROM "${schemaName}".schema_migrations WHERE module = $1`,
+      [moduleName]
+    );
+    const applied = new Set(appliedRows.map(row => row.version));
 
     for (const file of sortedFiles) {
       const version = `${moduleName}_${file.replace('.sql', '')}`;
@@ -116,7 +126,7 @@ export const migrateTenantModule = async (client, schemaName, moduleName) => {
 
       const filePath = path.join(moduleDir, file);
       const sql = await readFile(filePath, 'utf-8');
-      const processedSql = sql.replace(/{SCHEMA}/g, schemaName);
+      const processedSql = replaceTenantSchema(sql, schemaName);
       
       logger.info(`Ejecutando migración: ${moduleName}/${file}`);
       
@@ -132,12 +142,8 @@ export const migrateTenantModule = async (client, schemaName, moduleName) => {
         await client.query('RELEASE SAVEPOINT tenant_migration_file');
         logger.info(`Migración completada: ${file}`);
       } catch (err) {
-        if (err.message && err.message.includes('does not exist')) {
-          await client.query('ROLLBACK TO SAVEPOINT tenant_migration_file');
-          await client.query('RELEASE SAVEPOINT tenant_migration_file');
-          logger.warn(`Tabla no existe en ${moduleName}/${file}, omitiendo: ${err.message}`);
-          continue;
-        }
+        await client.query('ROLLBACK TO SAVEPOINT tenant_migration_file');
+        await client.query('RELEASE SAVEPOINT tenant_migration_file');
         throw err;
       }
     }
@@ -146,6 +152,123 @@ export const migrateTenantModule = async (client, schemaName, moduleName) => {
     throw error;
   }
 };
+
+export function parseTenantMigrationArgs(args) {
+  const parsed = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const key = args[index];
+    if (!key.startsWith('--') || index + 1 >= args.length || args[index + 1].startsWith('--')) {
+      throw new Error(`Invalid tenant migration argument: ${key}`);
+    }
+    const name = key.slice(2);
+    if (!['schema', 'business-id', 'module', 'file', 'confirm-schema'].includes(name)) {
+      throw new Error(`Unknown tenant migration argument: ${key}`);
+    }
+    if (parsed[name] !== undefined) throw new Error(`Duplicate tenant migration argument: ${key}`);
+    parsed[name] = args[index + 1];
+    index += 1;
+  }
+
+  const required = ['schema', 'business-id', 'module', 'file', 'confirm-schema'];
+  for (const key of required) {
+    if (!parsed[key]) throw new Error(`Missing required tenant migration argument: --${key}`);
+  }
+  assertTenantSchemaName(parsed.schema);
+  if (parsed['confirm-schema'] !== parsed.schema) {
+    throw new Error('--confirm-schema must exactly match --schema');
+  }
+  if (!moduleNamePattern.test(parsed.module)) throw new Error('Invalid tenant module name');
+  if (!migrationFilePattern.test(parsed.file)) throw new Error('Invalid tenant migration file name');
+
+  return parsed;
+}
+
+export async function migrateTenantFile({
+  schemaName,
+  businessId,
+  moduleName,
+  fileName,
+  allowInactiveBusiness = false
+}) {
+  assertTenantSchemaName(schemaName);
+  if (!moduleNamePattern.test(moduleName) || !migrationFilePattern.test(fileName)) {
+    throw new Error('Invalid tenant migration target');
+  }
+  if (typeof allowInactiveBusiness !== 'boolean') {
+    throw new Error('allowInactiveBusiness must be a boolean');
+  }
+
+  const moduleDir = path.join(__dirname, 'migrations', 'tenant', moduleName);
+  const filePath = path.join(moduleDir, fileName);
+  if (!(await exists(filePath))) throw new Error(`Tenant migration file not found: ${moduleName}/${fileName}`);
+
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const { rows: businesses } = await client.query(
+      `SELECT id
+       FROM public.businesses
+       WHERE id = $1
+         AND schema_name = $2
+         AND (is_active = TRUE OR $3::boolean)
+       FOR SHARE`,
+      [businessId, schemaName, allowInactiveBusiness]
+    );
+    if (businesses.length !== 1) {
+      throw new Error('The active business does not authorize this tenant schema');
+    }
+
+    await client.query(`CREATE TABLE IF NOT EXISTS "${schemaName}".schema_migrations (
+      id SERIAL PRIMARY KEY,
+      version VARCHAR(50) NOT NULL UNIQUE,
+      module VARCHAR(100) NOT NULL,
+      description TEXT,
+      applied_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    )`);
+
+    const version = `${moduleName}_${fileName.replace(/\.sql$/, '')}`;
+    if (moduleName === 'core' && fileName === '00005-warehouse-inventory-operations.sql') {
+      const { rows: warehouseMigration } = await client.query(
+        `SELECT version
+         FROM "${schemaName}".schema_migrations
+         WHERE version = 'core_00004-create-warehouses'`,
+      );
+      if (!warehouseMigration.length) {
+        throw new Error('Apply core/00004-create-warehouses.sql before core/00005-warehouse-inventory-operations.sql');
+      }
+    }
+
+    const { rows: applied } = await client.query(
+      `SELECT version FROM "${schemaName}".schema_migrations WHERE version = $1`,
+      [version]
+    );
+    if (applied.length > 0) {
+      await client.query('COMMIT');
+      logger.info(`Tenant migration already applied: ${schemaName}/${version}`);
+      return { applied: false, version };
+    }
+
+    const sql = await readFile(filePath, 'utf-8');
+    const processedSql = replaceTenantSchema(sql, schemaName);
+
+    await client.query(processedSql);
+    await client.query(
+      `INSERT INTO "${schemaName}".schema_migrations (version, module, description)
+       VALUES ($1, $2, $3)`,
+      [version, moduleName, fileName]
+    );
+    await client.query('COMMIT');
+    logger.info(`Tenant migration applied: ${schemaName}/${version}`);
+    return { applied: true, version };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(rollbackError => {
+      logger.error(`Rollback failed for tenant migration ${schemaName}:`, rollbackError);
+    });
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 // ============================================================
 // MIGRAR CONTROL PLANE
@@ -265,20 +388,60 @@ const migrateActiveTenants = async ({ expectedCount, receivablesOnly = false } =
   logger.info(`Migraciones tenant completadas para ${tenants.rows.length} tenants`);
 };
 
+export const migrateInboxAllTenants = async () => {
+  const { rows: tenants } = await query(`
+    SELECT id::TEXT AS business_id, schema_name
+    FROM public.businesses
+    WHERE schema_name ~ '^tenant_[A-Za-z0-9_]{1,56}$'
+    ORDER BY schema_name
+  `);
+  logger.info(`Tenants seleccionados para la migración del inbox: ${tenants.length}`);
+  for (const tenant of tenants) {
+    await migrateTenantFile({
+      schemaName: tenant.schema_name,
+      businessId: tenant.business_id,
+      moduleName: 'core',
+      fileName: '00025-notification-inbox.sql',
+      allowInactiveBusiness: true,
+    });
+  }
+};
+
 // ============================================================
 // MAIN - EJECUTAR MIGRACIONES
 // ============================================================
 const run = async (mode = 'all') => {
   try {
+    if (['tenant', 'all'].includes(mode) && process.env.ALLOW_BULK_TENANT_MIGRATION !== 'true') {
+      throw new Error('Set ALLOW_BULK_TENANT_MIGRATION=true to authorize bulk tenant migrations');
+    }
+
     if (mode === 'tenant') {
       await migrateActiveTenants({ expectedCount: 4, receivablesOnly: true });
+    } else if (mode === 'tenant-target') {
+      if (process.env.ALLOW_TENANT_MIGRATION !== 'true') {
+        throw new Error('Set ALLOW_TENANT_MIGRATION=true to authorize a targeted tenant migration');
+      }
+      const target = parseTenantMigrationArgs(process.argv.slice(3));
+      const result = await migrateTenantFile({
+        schemaName: target.schema,
+        businessId: target['business-id'],
+        moduleName: target.module,
+        fileName: target.file
+      });
+      logger.info(`Targeted tenant migration result: ${JSON.stringify(result)}`);
+    } else if (mode === 'tenant-inbox') {
+      if (process.env.ALLOW_INBOX_MIGRATION !== 'true') {
+        throw new Error('Set ALLOW_INBOX_MIGRATION=true to authorize the inbox migration across all tenant schemas');
+      }
+      await migrateInboxAllTenants();
     } else if (mode === 'control-plane') {
       await migrateControlPlane();
     } else if (mode === 'all') {
       await migrateControlPlane();
       await migrateActiveTenants();
     } else {
-      throw new Error(`Modo de migración desconocido: ${mode}. Usa tenant, control-plane o all.`);
+      throw new Error(`Modo de migración desconocido: ${mode}. Usa tenant-target, tenant, control-plane o all.`);
     }
 
     logger.info(`Migraciones completadas (modo: ${mode})`);

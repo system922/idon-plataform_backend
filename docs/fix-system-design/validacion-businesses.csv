@@ -1,0 +1,5 @@
+usuario_email,business_id,business_name,slug,schema_name,business_active,is_owner,link_active
+system.design.ec@gmail.com,ea009d6b-6201-4852-beff-77daeaae0c43,DEMO IDON V1,comidas-rapidas,tenant_comidas_rapidas,true,true,true
+system.design.ec@gmail.com,5309650d-f79f-4d63-a588-32f5a0752b97,ODONTO SMART,odonto-smart,tenant_odonto_smart,false,true,true
+system.design.ec@gmail.com,4e835f6f-f547-477a-8d11-9cb516516a15,PRUEBA FINAL,prueba-final,tenant_prueba_final,true,true,true
+system.design.ec@gmail.com,7d90b4fc-baf0-4af0-8633-886cdcfabb3b,SYSTEM DESIGN,system-design,tenant_system_design,true,true,true

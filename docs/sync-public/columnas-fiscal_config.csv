@@ -1,0 +1,41 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,fiscal_config,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,fiscal_config,country_code,varchar,character varying,NO,'EC'::character varying,NO,,NEVER
+production,fiscal_config,country_name,varchar,character varying,NO,'Ecuador'::character varying,NO,,NEVER
+production,fiscal_config,currency_code,varchar,character varying,NO,'USD'::character varying,NO,,NEVER
+production,fiscal_config,currency_name,varchar,character varying,NO,'Dólar Estadounidense'::character varying,NO,,NEVER
+production,fiscal_config,currency_symbol,varchar,character varying,NO,'$'::character varying,NO,,NEVER
+production,fiscal_config,iva_rate,numeric,numeric,NO,15.00,NO,,NEVER
+production,fiscal_config,iva_rate_reduced,numeric,numeric,YES,0.00,NO,,NEVER
+production,fiscal_config,iva_effective_from,date,date,NO,'2024-04-01'::date,NO,,NEVER
+production,fiscal_config,iva_effective_until,date,date,YES,,NO,,NEVER
+production,fiscal_config,ice_enabled,bool,boolean,YES,false,NO,,NEVER
+production,fiscal_config,sri_environment,varchar,character varying,NO,'produccion'::character varying,NO,,NEVER
+production,fiscal_config,sri_wsdl_url,text,text,YES,'https://cel.sri.gob.ec/comprobantes-electronicos-ws/RecepcionComprobantesOffline?wsdl'::text,NO,,NEVER
+production,fiscal_config,sri_auth_wsdl_url,text,text,YES,'https://cel.sri.gob.ec/comprobantes-electronicos-ws/AutorizacionComprobantesOffline?wsdl'::text,NO,,NEVER
+production,fiscal_config,retention_ir_goods,numeric,numeric,YES,1.00,NO,,NEVER
+production,fiscal_config,retention_ir_services,numeric,numeric,YES,2.00,NO,,NEVER
+production,fiscal_config,retention_iva,numeric,numeric,YES,30.00,NO,,NEVER
+production,fiscal_config,is_active,bool,boolean,YES,true,NO,,NEVER
+production,fiscal_config,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,fiscal_config,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,fiscal_config,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,fiscal_config,country_code,varchar,character varying,NO,'EC'::character varying,NO,,NEVER
+development,fiscal_config,country_name,varchar,character varying,NO,'Ecuador'::character varying,NO,,NEVER
+development,fiscal_config,currency_code,varchar,character varying,NO,'USD'::character varying,NO,,NEVER
+development,fiscal_config,currency_name,varchar,character varying,NO,'Dólar Estadounidense'::character varying,NO,,NEVER
+development,fiscal_config,currency_symbol,varchar,character varying,NO,'$'::character varying,NO,,NEVER
+development,fiscal_config,iva_rate,numeric,numeric,NO,15.00,NO,,NEVER
+development,fiscal_config,iva_rate_reduced,numeric,numeric,YES,0.00,NO,,NEVER
+development,fiscal_config,iva_effective_from,date,date,NO,'2024-04-01'::date,NO,,NEVER
+development,fiscal_config,iva_effective_until,date,date,YES,,NO,,NEVER
+development,fiscal_config,ice_enabled,bool,boolean,YES,false,NO,,NEVER
+development,fiscal_config,sri_environment,varchar,character varying,NO,'produccion'::character varying,NO,,NEVER
+development,fiscal_config,sri_wsdl_url,text,text,YES,'https://cel.sri.gob.ec/comprobantes-electronicos-ws/RecepcionComprobantesOffline?wsdl'::text,NO,,NEVER
+development,fiscal_config,sri_auth_wsdl_url,text,text,YES,'https://cel.sri.gob.ec/comprobantes-electronicos-ws/AutorizacionComprobantesOffline?wsdl'::text,NO,,NEVER
+development,fiscal_config,retention_ir_goods,numeric,numeric,YES,1.00,NO,,NEVER
+development,fiscal_config,retention_ir_services,numeric,numeric,YES,2.00,NO,,NEVER
+development,fiscal_config,retention_iva,numeric,numeric,YES,30.00,NO,,NEVER
+development,fiscal_config,is_active,bool,boolean,YES,true,NO,,NEVER
+development,fiscal_config,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,fiscal_config,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

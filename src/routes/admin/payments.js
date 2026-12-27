@@ -3,8 +3,14 @@ import { getClient, query } from '../../config/database.js';
 import logger from '../../utils/logger.js';
 import { sendGenericEmail } from '../../services/crmEmailService.js';
 import { issuePlatformPaymentInvoice } from '../../services/platformInvoiceService.js';
+import { incrementCacheVersion } from '../../utils/cacheHelper.js';
 
 const router = express.Router();
+const invalidateBusinessStatusCaches = businessId => Promise.all([
+  incrementCacheVersion(`tenant:${businessId}:business-status:version`),
+  incrementCacheVersion(`tenant:${businessId}:nav:version`),
+  incrementCacheVersion(`tenant:${businessId}:owner:tree:version`),
+]);
 
 const addMonthsClamped = (date, months) => {
   const source = new Date(date);
@@ -356,6 +362,7 @@ router.post('/subscriptions/:subId/mark-paid', async (req, res, next) => {
        WHERE id = $1`,
       [sub.business_id]
     );
+    await invalidateBusinessStatusCaches(sub.business_id);
 
     let invoice;
     try {
@@ -668,6 +675,7 @@ router.post('/payments/record', async (req, res, next) => {
 
     await client.query('COMMIT');
     transactionStarted = false;
+    await invalidateBusinessStatusCaches(sub.business_id);
 
     // Enviar email de confirmación (opcional)
     try {
@@ -743,14 +751,18 @@ router.post('/payments/record', async (req, res, next) => {
 router.post('/subscriptions/:subId/suspend', async (req, res, next) => {
   try {
     const { subId } = req.params;
-    await query(
-      "UPDATE public.subscriptions SET status='suspended', suspended_at=NOW(), updated_at=NOW() WHERE id=$1",
+    const { rows } = await query(
+      "UPDATE public.subscriptions SET status='suspended', suspended_at=NOW(), updated_at=NOW() WHERE id=$1 RETURNING business_id",
       [subId]
     );
+    if (!rows[0]) {
+      return res.status(404).json({ ok: false, message: 'Suscripción no encontrada' });
+    }
     await query(
       'UPDATE public.businesses SET is_active=FALSE, updated_at=NOW() WHERE id=(SELECT business_id FROM public.subscriptions WHERE id=$1)',
       [subId]
     );
+    await invalidateBusinessStatusCaches(rows[0].business_id);
     res.json({ ok: true, message: 'Negocio suspendido' });
   } catch (e) { next(e); }
 });
@@ -795,6 +807,7 @@ router.post('/subscriptions/:subId/reactivate', async (req, res, next) => {
 
     await client.query('COMMIT');
     transactionStarted = false;
+    await invalidateBusinessStatusCaches(rows[0].business_id);
 
     logger.info(`[REACTIVATE] Negocio reactivado subscription=${req.params.subId}`);
     return res.json({ ok: true, message: 'Negocio reactivado correctamente' });

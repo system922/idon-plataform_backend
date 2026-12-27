@@ -1,0 +1,19 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,features,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,features,code,varchar,character varying,NO,,NO,,NEVER
+production,features,name,varchar,character varying,NO,,NO,,NEVER
+production,features,description,text,text,YES,,NO,,NEVER
+production,features,module_id,uuid,uuid,NO,,NO,,NEVER
+production,features,is_active,bool,boolean,YES,true,NO,,NEVER
+production,features,is_premium,bool,boolean,YES,false,NO,,NEVER
+production,features,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,features,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,features,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,features,code,varchar,character varying,NO,,NO,,NEVER
+development,features,name,varchar,character varying,NO,,NO,,NEVER
+development,features,description,text,text,YES,,NO,,NEVER
+development,features,module_id,uuid,uuid,NO,,NO,,NEVER
+development,features,is_active,bool,boolean,YES,true,NO,,NEVER
+development,features,is_premium,bool,boolean,YES,false,NO,,NEVER
+development,features,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,features,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

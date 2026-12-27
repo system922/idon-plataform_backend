@@ -1,0 +1,429 @@
+﻿table_name,constraint_name,constraint_type,diff_status,provisioner_definition,tenant_definition,notes
+branches,branches_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+branches,branches_code_key,UNIQUE,table_absent_conditionally,UNIQUE (code),,Creation depends on module route; no manifest is present
+warehouses,warehouses_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+warehouses,warehouses_type_check,CHECK,table_absent_conditionally,"CHECK (type IN ('CENTRAL', 'SUCURSAL', 'ADICIONAL'))",,Creation depends on module route; no manifest is present
+warehouses,warehouses_branch_type_check,CHECK,table_absent_conditionally,"CHECK (
+          (type = 'CENTRAL' AND branch_id IS NULL)
+          OR (type = 'SUCURSAL' AND branch_id IS NOT NULL)
+          OR type = 'ADICIONAL'
+        )",,Creation depends on module route; no manifest is present
+warehouses,warehouses_central_active_check,CHECK,table_absent_conditionally,CHECK (type <> 'CENTRAL' OR active = TRUE),,Creation depends on module route; no manifest is present
+warehouses,warehouses_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES %I.branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+warehouses,warehouses_code_format_check,CHECK,table_absent_conditionally,CHECK (code = UPPER(BTRIM(code)) AND code <> ''),,Creation depends on module route; no manifest is present
+emission_points,emission_points_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+emission_points,emission_points_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+emission_points,emission_points_branch_id_code_key,UNIQUE,table_absent_conditionally,"UNIQUE (branch_id, code)",,Creation depends on module route; no manifest is present
+sri_sequences,sri_sequences_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+sri_sequences,sri_sequences_emission_point_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+sri_sequences,sri_sequences_emission_point_id_document_type_key,UNIQUE,table_absent_conditionally,"UNIQUE (emission_point_id, document_type)",,Creation depends on module route; no manifest is present
+user_branch_assignments,user_branch_assignments_user_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+user_branch_assignments,user_branch_assignments_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+user_branch_assignments,user_branch_assignments_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+audit_logs,audit_logs_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+employee_branch_assignments,employee_branch_assignments_employee_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+employee_branch_assignments,employee_branch_assignments_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+employee_branch_assignments,employee_branch_assignments_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_containers,water_containers_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_containers,water_containers_sku_key,UNIQUE,table_absent_conditionally,UNIQUE (sku),,Creation depends on module route; no manifest is present
+water_containers,water_containers_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_distribution_settings,water_distribution_settings_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_distribution_settings,water_distribution_settings_id_check,CHECK,table_absent_conditionally,CHECK (id = 1),,Creation depends on module route; no manifest is present
+water_distribution_settings,water_distribution_settings_default_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (default_product_id) REFERENCES products(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_distribution_settings,water_distribution_settings_default_container_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (default_container_id) REFERENCES water_containers(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_customer_balances,water_customer_balances_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+water_customer_balances,water_customer_balances_container_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (container_id) REFERENCES water_containers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_customer_balances,water_customer_balances_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity >= 0),,Creation depends on module route; no manifest is present
+water_customer_balances,water_customer_balances_guarantee_balance_check,CHECK,table_absent_conditionally,CHECK (guarantee_balance >= 0),,Creation depends on module route; no manifest is present
+water_customer_balances,water_customer_balances_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_distribution_routes,water_distribution_routes_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_distribution_routes,water_distribution_routes_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distribution_routes,water_distribution_routes_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distribution_routes,water_distribution_routes_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('open', 'settled', 'cancelled'))",,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_route_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (route_id) REFERENCES water_distribution_routes(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_container_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (container_id) REFERENCES water_containers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_quantity_sent_check,CHECK,table_absent_conditionally,CHECK (quantity_sent > 0),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_quantity_returned_check,CHECK,table_absent_conditionally,CHECK (quantity_returned >= 0),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_quantity_sold_check,CHECK,table_absent_conditionally,CHECK (quantity_sold >= 0),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_quantity_loaned_check,CHECK,table_absent_conditionally,CHECK (quantity_loaned >= 0),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_quantity_lost_check,CHECK,table_absent_conditionally,CHECK (quantity_lost >= 0),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_quantity_broken_check,CHECK,table_absent_conditionally,CHECK (quantity_broken >= 0),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_quantity_decommissioned_check,CHECK,table_absent_conditionally,CHECK (quantity_decommissioned >= 0),,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_check,CHECK,table_absent_conditionally,"CHECK (quantity_returned + quantity_sold + quantity_loaned + quantity_lost
+             + quantity_broken + quantity_decommissioned <= quantity_sent)",,Creation depends on module route; no manifest is present
+water_distribution_route_items,water_distribution_route_items_route_id_container_id_key,UNIQUE,table_absent_conditionally,"UNIQUE (route_id, container_id)",,Creation depends on module route; no manifest is present
+water_distribution_route_deliveries,water_distribution_route_deliveries_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_distribution_route_deliveries,water_distribution_route_deliveries_route_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (route_id) REFERENCES water_distribution_routes(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+water_distribution_route_deliveries,water_distribution_route_deliveries_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distribution_route_deliveries,water_distribution_route_deliveries_delivery_type_check,CHECK,table_absent_conditionally,"CHECK (delivery_type IN ('full', 'refill', 'return'))",,Creation depends on module route; no manifest is present
+water_distribution_route_deliveries,water_distribution_route_deliveries_idempotency_key_key,UNIQUE,table_absent_conditionally,UNIQUE (idempotency_key),,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_delivery_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (delivery_id) REFERENCES water_distribution_route_deliveries(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_container_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (container_id) REFERENCES water_containers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_liquid_return_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (liquid_return_warehouse_id) REFERENCES warehouses(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_liquid_quantity_check,CHECK,table_absent_conditionally,CHECK (liquid_quantity >= 0),,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_container_issued_check,CHECK,table_absent_conditionally,CHECK (container_issued >= 0),,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_container_returned_check,CHECK,table_absent_conditionally,CHECK (container_returned >= 0),,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_liquid_returned_check,CHECK,table_absent_conditionally,CHECK (liquid_quantity_returned >= 0 AND liquid_quantity_returned <= liquid_quantity),,Creation depends on module route; no manifest is present
+water_distribution_delivery_items,water_distribution_delivery_items_check,CHECK,table_absent_conditionally,CHECK (liquid_quantity > 0 OR container_issued > 0 OR container_returned > 0),,Creation depends on module route; no manifest is present
+water_distributor_bonus_settings,water_distributor_bonus_settings_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (branch_id),,Creation depends on module route; no manifest is present
+water_distributor_bonus_settings,water_distributor_bonus_settings_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+water_distributor_bonus_settings,water_distributor_bonus_settings_bonus_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (bonus_product_id) REFERENCES products(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_route_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (route_id) REFERENCES water_distribution_routes(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_entry_type_check,CHECK,table_absent_conditionally,"CHECK (entry_type IN ('accrual', 'redemption'))",,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_bonus_quantity_check,CHECK,table_absent_conditionally,CHECK (bonus_quantity >= 0),,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_distributor_bonus_ledger,water_distributor_bonus_ledger_check,CHECK,table_absent_conditionally,"CHECK (
+          (entry_type = 'accrual'
+            AND route_id IS NOT NULL
+            AND eligible_units > 0
+            AND bonus_quantity = 0
+            AND product_id IS NULL
+            AND warehouse_id IS NULL
+            AND idempotency_key IS NULL)
+          OR
+          (entry_type = 'redemption'
+            AND route_id IS NULL
+            AND eligible_units <= -100
+            AND eligible_units %% 100 = 0
+            AND bonus_quantity > 0
+            AND bonus_quantity = ((-eligible_units / 100) * 10)
+            AND product_id IS NOT NULL
+            AND warehouse_id IS NOT NULL
+            AND idempotency_key IS NOT NULL)
+        )",,Creation depends on module route; no manifest is present
+pos_discounts,pos_discounts_applies_to_check,CHECK,definition_differs,"CHECK (applies_to IN ('order', 'product', 'category', 'products_list'))","CHECK (applies_to::text = ANY (ARRAY['order'::character varying, 'product'::character varying, 'category'::character varying]::text[]))",Constraint name exists but type/definition differs
+pos_discounts,pos_discounts_reward_product_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (reward_product_id) REFERENCES products(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+pos_orders,pos_orders_collaborator_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (collaborator_id) REFERENCES employees(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+pos_orders,pos_orders_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+pos_orders,pos_orders_emission_point_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+pos_orders,pos_orders_print_status_check,CHECK,missing_in_tenant,"CHECK (print_status IN (
+            'pending', 'claimed', 'printing', 'printed', 'failed', 'retry_pending', 'ambiguous'
+          ))",,Provisioner declaration missing from current table catalog
+pos_orders,pos_orders_print_retry_count_check,CHECK,missing_in_tenant,CHECK (print_retry_count >= 0),,Provisioner declaration missing from current table catalog
+pos_orders,pos_orders_print_consistency_check,CHECK,missing_in_tenant,CHECK ((print_status = 'printed') = printed),,Provisioner declaration missing from current table catalog
+print_consumers,print_consumers_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+print_consumers,print_consumers_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+print_consumers,print_consumers_active_consistency_check,CHECK,table_absent_conditionally,CHECK ((active = FALSE) = (revoked_at IS NOT NULL)),,Creation depends on module route; no manifest is present
+print_attempts,print_attempts_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+print_attempts,print_attempts_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES pos_orders(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+print_attempts,print_attempts_consumer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (consumer_id) REFERENCES print_consumers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+print_attempts,print_attempts_state_check,CHECK,table_absent_conditionally,"CHECK (state IN (
+          'claimed', 'printing', 'printed', 'failed', 'retry_pending', 'ambiguous'
+        ))",,Creation depends on module route; no manifest is present
+print_attempts,print_attempts_attempt_number_check,CHECK,table_absent_conditionally,CHECK (attempt_number >= 1),,Creation depends on module route; no manifest is present
+print_attempts,print_attempts_claim_token_key,UNIQUE,table_absent_conditionally,UNIQUE (claim_token),,Creation depends on module route; no manifest is present
+print_resolutions,print_resolutions_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+print_resolutions,print_resolutions_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES pos_orders(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+print_resolutions,print_resolutions_original_attempt_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (original_attempt_id) REFERENCES print_attempts(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+print_resolutions,print_resolutions_new_attempt_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (new_attempt_id) REFERENCES print_attempts(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+print_resolutions,print_resolutions_decision_check,CHECK,table_absent_conditionally,"CHECK (decision IN (
+          'confirmed_printed', 'authorized_reprint'
+        ))",,Creation depends on module route; no manifest is present
+pos_orders,pos_orders_print_attempt_id_fkey,FOREIGN KEY,missing_in_tenant,"FOREIGN KEY (print_attempt_id)
+            REFERENCES %I.print_attempts(id)
+            ON DELETE SET NULL",,Provisioner declaration missing from current table catalog
+water_pos_sales,water_pos_sales_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_pos_sales,water_pos_sales_route_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (route_id) REFERENCES water_distribution_routes(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_pos_sales,water_pos_sales_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES pos_orders(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_pos_sales,water_pos_sales_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_pos_sales,water_pos_sales_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_pos_sales,water_pos_sales_emission_point_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_pos_sales,water_pos_sales_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_pos_sales,water_pos_sales_container_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (container_id) REFERENCES water_containers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_sale_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (sale_id) REFERENCES water_pos_sales(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES pos_orders(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_route_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (route_id) REFERENCES water_distribution_routes(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_delivery_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (delivery_id) REFERENCES water_distribution_route_deliveries(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_container_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (container_id) REFERENCES water_containers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_movement_type_check,CHECK,table_absent_conditionally,"CHECK (movement_type IN (
+          'refill', 'new', 'return', 'dispatch', 'sold',
+          'lost', 'broken', 'decommissioned', 'stock_in'
+        ))",,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+water_container_movements,water_container_movements_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+cash_register_journals,cash_register_journals_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+cash_register_journals,cash_register_journals_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+cash_register_journals,cash_register_journals_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('pending', 'running', 'completed', 'failed'))",,Creation depends on module route; no manifest is present
+cash_register_journals,cash_register_journals_branch_id_journey_date_key,UNIQUE,table_absent_conditionally,"UNIQUE (branch_id, journey_date)",,Creation depends on module route; no manifest is present
+cash_register_openings,cash_register_openings_journey_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (journey_id) REFERENCES cash_register_journals(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+cash_register_openings,cash_register_openings_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+cash_register_openings,cash_register_openings_emission_point_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+cash_register_sessions,cash_register_sessions_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+cash_register_sessions,cash_register_sessions_journey_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (journey_id) REFERENCES cash_register_journals(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+cash_register_sessions,cash_register_sessions_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+cash_register_sessions,cash_register_sessions_emission_point_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+cash_register_sessions,cash_register_sessions_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('open', 'closed'))",,Creation depends on module route; no manifest is present
+cash_register_closing,cash_register_closing_journey_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (journey_id) REFERENCES cash_register_journals(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+cash_register_closing,cash_register_closing_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+cash_register_closing,cash_register_closing_emission_point_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+cash_register_journal_participants,cash_register_journal_participants_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+cash_register_journal_participants,cash_register_journal_participants_journal_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (journal_id) REFERENCES cash_register_journals(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+cash_register_journal_participants,cash_register_journal_participants_closing_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (closing_id) REFERENCES cash_register_closing(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+cash_register_journal_participants,cash_register_journal_participants_session_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (session_id) REFERENCES cash_register_sessions(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+cash_register_journal_participants,cash_register_journal_participants_emission_point_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+cash_register_journal_participants,cash_register_journal_participants_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('pending', 'closed', 'failed', 'excluded'))",,Creation depends on module route; no manifest is present
+cash_register_journal_participants,cash_register_journal_participants_journal_id_emission_point_id_key,UNIQUE,table_absent_conditionally,"UNIQUE (journal_id, emission_point_id)",,Creation depends on module route; no manifest is present
+inventory_physical,inventory_physical_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+inventory_physical,inventory_physical_warehouse_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Provisioner declaration missing from current table catalog
+inventory_movements,inventory_movements_warehouse_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Provisioner declaration missing from current table catalog
+product_stock,product_stock_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+product_stock,product_stock_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+product_stock,product_stock_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+product_stock,product_stock_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+product_stock,product_stock_location_check,CHECK,table_absent_conditionally,"CHECK (NUM_NONNULLS(branch_id, warehouse_id) <= 1)",,Creation depends on module route; no manifest is present
+product_stock,product_stock_branch_product_uq,UNIQUE,table_absent_conditionally,"UNIQUE (branch_id, product_id)",,Creation depends on module route; no manifest is present
+raw_material_movements,raw_material_movements_warehouse_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Provisioner declaration missing from current table catalog
+raw_material_stock,raw_material_stock_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+raw_material_stock,raw_material_stock_raw_material_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (raw_material_id) REFERENCES raw_materials(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+raw_material_stock,raw_material_stock_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+raw_material_stock,raw_material_stock_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity >= 0),,Creation depends on module route; no manifest is present
+raw_material_stock,raw_material_stock_average_unit_cost_check,CHECK,table_absent_conditionally,CHECK (average_unit_cost >= 0),,Creation depends on module route; no manifest is present
+raw_material_stock,raw_material_stock_raw_material_id_warehouse_id_key,UNIQUE,table_absent_conditionally,"UNIQUE (raw_material_id, warehouse_id)",,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_transfer_number_key,UNIQUE,table_absent_conditionally,UNIQUE (transfer_number),,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_from_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (from_branch_id) REFERENCES branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_to_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (to_branch_id) REFERENCES branches(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_from_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (from_warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_to_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (to_warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('pending', 'in_transit', 'completed', 'cancelled'))",,Creation depends on module route; no manifest is present
+stock_transfers,stock_transfers_warehouse_pair_check,CHECK,table_absent_conditionally,"CHECK (
+            (from_warehouse_id IS NULL AND to_warehouse_id IS NULL)
+            OR (
+              from_warehouse_id IS NOT NULL
+              AND to_warehouse_id IS NOT NULL
+              AND from_warehouse_id <> to_warehouse_id
+            )
+          )",,Creation depends on module route; no manifest is present
+stock_transfer_items,stock_transfer_items_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+stock_transfer_items,stock_transfer_items_transfer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (transfer_id) REFERENCES stock_transfers(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+stock_transfer_items,stock_transfer_items_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+stock_transfer_items,stock_transfer_items_raw_material_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (raw_material_id) REFERENCES raw_materials(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+stock_transfer_items,stock_transfer_items_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+stock_transfer_items,stock_transfer_items_unit_cost_check,CHECK,table_absent_conditionally,CHECK (unit_cost >= 0),,Creation depends on module route; no manifest is present
+stock_transfer_items,stock_transfer_items_exactly_one_item_check,CHECK,table_absent_conditionally,"CHECK (NUM_NONNULLS(product_id, raw_material_id) = 1)",,Creation depends on module route; no manifest is present
+production_batches,production_batches_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+production_batches,production_batches_batch_number_key,UNIQUE,table_absent_conditionally,UNIQUE (batch_number),,Creation depends on module route; no manifest is present
+production_batches,production_batches_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+production_batches,production_batches_recipe_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+production_batches,production_batches_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+production_batches,production_batches_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+production_batches,production_batches_unit_cost_check,CHECK,table_absent_conditionally,CHECK (unit_cost >= 0),,Creation depends on module route; no manifest is present
+production_batches,production_batches_total_cost_check,CHECK,table_absent_conditionally,CHECK (total_cost >= 0),,Creation depends on module route; no manifest is present
+production_batches,production_batches_status_check,CHECK,table_absent_conditionally,CHECK (status = 'completed'),,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_production_batch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (production_batch_id) REFERENCES production_batches(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_raw_material_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (raw_material_id) REFERENCES raw_materials(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_source_recipe_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (source_recipe_id) REFERENCES recipes(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_unit_cost_check,CHECK,table_absent_conditionally,CHECK (unit_cost >= 0),,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_total_cost_check,CHECK,table_absent_conditionally,CHECK (total_cost >= 0),,Creation depends on module route; no manifest is present
+production_batch_items,production_batch_items_production_batch_id_raw_material_id_key,UNIQUE,table_absent_conditionally,"UNIQUE (production_batch_id, raw_material_id)",,Creation depends on module route; no manifest is present
+accounts_receivable,accounts_receivable_customer_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+accounts_receivable,accounts_receivable_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+accounts_receivable,accounts_receivable_emission_point_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+accounts_receivable,accounts_receivable_session_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (session_id) REFERENCES cash_register_sessions(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+accounts_receivable,accounts_receivable_amount_check,CHECK,missing_in_tenant,CHECK (amount >= 0),,Provisioner declaration missing from current table catalog
+accounts_receivable,accounts_receivable_paid_amount_check,CHECK,missing_in_tenant,CHECK (paid_amount >= 0),,Provisioner declaration missing from current table catalog
+accounts_receivable,accounts_receivable_balance_check,CHECK,missing_in_tenant,CHECK (balance >= 0),,Provisioner declaration missing from current table catalog
+receivable_payments,receivable_payments_session_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (session_id) REFERENCES cash_register_sessions(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+suppliers,suppliers_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_orders,purchase_orders_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_orders,purchase_orders_order_number_key,UNIQUE,table_absent_conditionally,UNIQUE (order_number),,Creation depends on module route; no manifest is present
+purchase_orders,purchase_orders_order_type_check,CHECK,table_absent_conditionally,"CHECK (order_type IN ('COMMERCIAL', 'MANUFACTURED'))",,Creation depends on module route; no manifest is present
+purchase_orders,purchase_orders_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('draft', 'pending', 'approved', 'received', 'cancelled'))",,Creation depends on module route; no manifest is present
+purchase_order_items_comm,purchase_order_items_comm_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_order_items_comm,purchase_order_items_comm_purchase_order_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_id) 
+          REFERENCES %I.purchase_orders(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_order_items_comm,purchase_order_items_comm_product_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (product_id) 
+          REFERENCES %I.products(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_order_items_comm,purchase_order_items_comm_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+purchase_order_items_man,purchase_order_items_man_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_order_items_man,purchase_order_items_man_purchase_order_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_id) 
+          REFERENCES %I.purchase_orders(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_order_items_man,purchase_order_items_man_product_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (product_id) 
+          REFERENCES %I.products(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_order_items_man,purchase_order_items_man_recipe_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (recipe_id) 
+          REFERENCES %I.recipes(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_order_items_man,purchase_order_items_man_raw_material_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (raw_material_id) 
+          REFERENCES %I.raw_materials(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_order_items_man,purchase_order_items_man_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity >= 0),,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_item_comm_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (item_comm_id) 
+          REFERENCES %I.purchase_order_items_comm(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_item_man_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (item_man_id) 
+          REFERENCES %I.purchase_order_items_man(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_purchase_order_item_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_id) 
+          REFERENCES %I.purchase_order_items_comm(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_supplier_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (supplier_id) 
+          REFERENCES %I.suppliers(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_unit_cost_check,CHECK,table_absent_conditionally,CHECK (unit_cost >= 0),,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_item_check,CHECK,table_absent_conditionally,CHECK ((item_comm_id IS NOT NULL AND item_man_id IS NULL) OR (item_comm_id IS NULL AND item_man_id IS NOT NULL)),,Creation depends on module route; no manifest is present
+purchase_order_item_suppliers,purchase_order_item_suppliers_unique,UNIQUE,table_absent_conditionally,"UNIQUE (purchase_order_item_id, supplier_id)",,Creation depends on module route; no manifest is present
+purchase_receipts,purchase_receipts_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_receipts,purchase_receipts_receipt_number_key,UNIQUE,table_absent_conditionally,UNIQUE (receipt_number),,Creation depends on module route; no manifest is present
+purchase_receipts,purchase_receipts_destination_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (destination_warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+purchase_receipts,purchase_receipts_purchase_order_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_id) 
+          REFERENCES %I.purchase_orders(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipts,purchase_receipts_supplier_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (supplier_id) 
+          REFERENCES %I.suppliers(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipts,purchase_receipts_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('draft', 'completed', 'cancelled', 'paid'))",,Creation depends on module route; no manifest is present
+purchase_receipt_requests,purchase_receipt_requests_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (request_key),,Creation depends on module route; no manifest is present
+purchase_receipt_requests,purchase_receipt_requests_purchase_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_receipt_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (receipt_id) 
+          REFERENCES %I.purchase_receipts(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_comm_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_comm_id) 
+          REFERENCES %I.purchase_order_items_comm(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_man_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_man_id) 
+          REFERENCES %I.purchase_order_items_man(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_supplier_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_supplier_id) 
+          REFERENCES %I.purchase_order_item_suppliers(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_product_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (product_id) 
+          REFERENCES %I.products(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_unit_cost_check,CHECK,table_absent_conditionally,CHECK (unit_cost >= 0),,Creation depends on module route; no manifest is present
+purchase_receipt_items,purchase_receipt_items_item_check,CHECK,table_absent_conditionally,"CHECK (
+            (purchase_order_item_comm_id IS NOT NULL AND purchase_order_item_man_id IS NULL) OR
+            (purchase_order_item_comm_id IS NULL AND purchase_order_item_man_id IS NOT NULL)
+          )",,Creation depends on module route; no manifest is present
+purchase_receipt_items_comm,purchase_receipt_items_comm_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_receipt_items_comm,purchase_receipt_items_comm_receipt_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (receipt_id) 
+          REFERENCES %I.purchase_receipts(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_receipt_items_comm,purchase_receipt_items_comm_purchase_order_item_comm_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_comm_id) 
+          REFERENCES %I.purchase_order_items_comm(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items_comm,purchase_receipt_items_comm_product_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (product_id) 
+          REFERENCES %I.products(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items_comm,purchase_receipt_items_comm_purchase_order_item_supplier_i_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_supplier_id) 
+          REFERENCES %I.purchase_order_item_suppliers(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items_comm,purchase_receipt_items_comm_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+purchase_receipt_items_comm,purchase_receipt_items_comm_unit_cost_check,CHECK,table_absent_conditionally,CHECK (unit_cost >= 0),,Creation depends on module route; no manifest is present
+purchase_receipt_items_man,purchase_receipt_items_man_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+purchase_receipt_items_man,purchase_receipt_items_man_receipt_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (receipt_id) 
+          REFERENCES %I.purchase_receipts(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+purchase_receipt_items_man,purchase_receipt_items_man_purchase_order_item_man_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_man_id) 
+          REFERENCES %I.purchase_order_items_man(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items_man,purchase_receipt_items_man_raw_material_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (raw_material_id) 
+          REFERENCES %I.raw_materials(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items_man,purchase_receipt_items_man_purchase_order_item_supplier_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (purchase_order_item_supplier_id) 
+          REFERENCES %I.purchase_order_item_suppliers(id) ON DELETE RESTRICT",,Creation depends on module route; no manifest is present
+purchase_receipt_items_man,purchase_receipt_items_man_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+purchase_receipt_items_man,purchase_receipt_items_man_unit_cost_check,CHECK,table_absent_conditionally,CHECK (unit_cost >= 0),,Creation depends on module route; no manifest is present
+raw_material_supplier_history,raw_material_supplier_history_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+raw_material_supplier_history,raw_material_supplier_history_raw_material_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (raw_material_id) 
+          REFERENCES %I.raw_materials(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+raw_material_supplier_history,raw_material_supplier_history_supplier_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (supplier_id) 
+          REFERENCES %I.suppliers(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+raw_material_supplier_history,raw_material_supplier_history_unique,UNIQUE,table_absent_conditionally,"UNIQUE (raw_material_id, supplier_id)",,Creation depends on module route; no manifest is present
+product_supplier_history,product_supplier_history_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+product_supplier_history,product_supplier_history_product_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (product_id) 
+          REFERENCES %I.products(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+product_supplier_history,product_supplier_history_supplier_id_fkey,FOREIGN KEY,table_absent_conditionally,"FOREIGN KEY (supplier_id) 
+          REFERENCES %I.suppliers(id) ON DELETE CASCADE",,Creation depends on module route; no manifest is present
+product_supplier_history,product_supplier_history_unique,UNIQUE,table_absent_conditionally,"UNIQUE (product_id, supplier_id)",,Creation depends on module route; no manifest is present
+fifo_lots,fifo_lots_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+fifo_lots,fifo_lots_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+fifo_lots,fifo_lots_warehouse_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+fifo_lots,fifo_lots_source_fifo_lot_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (source_fifo_lot_id) REFERENCES fifo_lots(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+fifo_lots,fifo_lots_quantity_check,CHECK,table_absent_conditionally,CHECK (quantity > 0),,Creation depends on module route; no manifest is present
+fifo_lots,fifo_lots_remaining_quantity_check,CHECK,table_absent_conditionally,CHECK (remaining_quantity >= 0),,Creation depends on module route; no manifest is present
+expenses,expenses_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+accounts_payable,accounts_payable_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES %I.branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+dining_tables,dining_tables_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+dining_tables,dining_tables_table_number_key,UNIQUE,table_absent_conditionally,UNIQUE (table_number),,Creation depends on module route; no manifest is present
+dining_tables,dining_tables_current_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (current_order_id) REFERENCES pos_orders(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+kitchen_tasks,kitchen_tasks_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+kitchen_tasks,kitchen_tasks_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES pos_orders(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+reservations,reservations_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+reservations,reservations_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+delivery_orders,delivery_orders_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+delivery_orders,delivery_orders_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES pos_orders(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+delivery_orders,delivery_orders_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+delivery_orders,delivery_orders_driver_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+delivery_routes,delivery_routes_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+delivery_routes,delivery_routes_driver_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+tracking_gps,tracking_gps_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+tracking_gps,tracking_gps_driver_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+services,services_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+appointments,appointments_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+appointments,appointments_service_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+appointments,appointments_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+worked_hours,worked_hours_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+worked_hours,worked_hours_employee_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+attendance_records,attendance_records_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+attendance_records,attendance_records_employee_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+employee_schedules,employee_schedules_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+employee_schedules,employee_schedules_employee_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+employee_schedules,employee_schedules_branch_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+employee_leaves,employee_leaves_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+employee_leaves,employee_leaves_employee_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+employee_payrolls,employee_payrolls_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+employee_payrolls,employee_payrolls_employee_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+employee_payroll_details,employee_payroll_details_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+employee_payroll_details,employee_payroll_details_payroll_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (payroll_id) REFERENCES employee_payrolls(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+loyalty_points,loyalty_points_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+loyalty_points,loyalty_points_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+service_queue,service_queue_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+service_queue,service_queue_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+ecommerce_orders,ecommerce_orders_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+ecommerce_orders,ecommerce_orders_order_number_key,UNIQUE,table_absent_conditionally,UNIQUE (order_number),,Creation depends on module route; no manifest is present
+ecommerce_orders,ecommerce_orders_customer_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+ecommerce_order_items,ecommerce_order_items_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+ecommerce_order_items,ecommerce_order_items_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES ecommerce_orders(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+ecommerce_order_items,ecommerce_order_items_product_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+notifications,notifications_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+notifications,notifications_user_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+email_templates,email_templates_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+email_logs,email_logs_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+push_subscriptions,push_subscriptions_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+push_subscriptions,push_subscriptions_endpoint_key,UNIQUE,table_absent_conditionally,UNIQUE (endpoint),,Creation depends on module route; no manifest is present
+push_notifications_history,push_notifications_history_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+scheduled_notifications,scheduled_notifications_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+einvoices,einvoices_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+einvoices,einvoices_emission_point_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+credit_notes,credit_notes_branch_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+credit_notes,credit_notes_emission_point_id_fkey,FOREIGN KEY,missing_in_tenant,FOREIGN KEY (emission_point_id) REFERENCES emission_points(id) ON DELETE SET NULL,,Provisioner declaration missing from current table catalog
+credit_note_applications,credit_note_applications_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+credit_note_applications,credit_note_applications_credit_note_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (credit_note_id) REFERENCES credit_notes(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+credit_note_applications,credit_note_applications_receivable_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (receivable_id) REFERENCES accounts_receivable(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+credit_note_applications,credit_note_applications_amount_check,CHECK,table_absent_conditionally,CHECK (amount > 0),,Creation depends on module route; no manifest is present
+credit_note_applications,credit_note_applications_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('applied', 'reversed'))",,Creation depends on module route; no manifest is present
+credit_note_applications,credit_note_applications_idempotency_key_key,UNIQUE,table_absent_conditionally,UNIQUE (idempotency_key),,Creation depends on module route; no manifest is present
+credit_note_balances,credit_note_balances_balance_check,CHECK,table_absent_conditionally,CHECK (balance >= 0),,Creation depends on module route; no manifest is present
+credit_note_balances,credit_note_balances_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+refund_requests,refund_requests_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+refund_requests,refund_requests_credit_note_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (credit_note_id) REFERENCES credit_notes(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+refund_requests,refund_requests_receivable_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (receivable_id) REFERENCES accounts_receivable(id) ON DELETE RESTRICT,,Creation depends on module route; no manifest is present
+refund_requests,refund_requests_amount_check,CHECK,table_absent_conditionally,CHECK (amount > 0),,Creation depends on module route; no manifest is present
+refund_requests,refund_requests_status_check,CHECK,table_absent_conditionally,"CHECK (status IN ('solicitado', 'aprobado', 'procesando', 'confirmado', 'fallido'))",,Creation depends on module route; no manifest is present
+refund_requests,refund_requests_idempotency_key_key,UNIQUE,table_absent_conditionally,UNIQUE (idempotency_key),,Creation depends on module route; no manifest is present
+debit_notes,debit_notes_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+debit_notes,debit_notes_invoice_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (invoice_id) REFERENCES einvoices(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+einvoice_voids,einvoice_voids_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+einvoice_voids,einvoice_voids_invoice_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (invoice_id) REFERENCES einvoices(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+einvoice_remissions,einvoice_remissions_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+einvoice_remissions,einvoice_remissions_invoice_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (invoice_id) REFERENCES einvoices(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+einvoice_reports,einvoice_reports_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+einvoice_retentions,einvoice_retentions_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+retail_settings,retail_settings_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+retail_settings,retail_only_one_row,CHECK,table_absent_conditionally,CHECK (id = 1),,Creation depends on module route; no manifest is present
+retail_sessions,retail_sessions_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+retail_sessions,retail_sessions_cashier_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (cashier_id) REFERENCES users(id) ON DELETE SET NULL,,Creation depends on module route; no manifest is present
+retail_session_orders,retail_session_orders_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (id),,Creation depends on module route; no manifest is present
+retail_session_orders,retail_session_orders_session_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (session_id) REFERENCES retail_sessions(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+retail_session_orders,retail_session_orders_order_id_fkey,FOREIGN KEY,table_absent_conditionally,FOREIGN KEY (order_id) REFERENCES pos_orders(id) ON DELETE CASCADE,,Creation depends on module route; no manifest is present
+retail_session_orders,uq_session_order,UNIQUE,table_absent_conditionally,UNIQUE (order_id),,Creation depends on module route; no manifest is present
+tenant_provisioning_manifest,tenant_provisioning_manifest_pkey,PRIMARY KEY,table_absent_conditionally,PRIMARY KEY (singleton),,Creation depends on module route; no manifest is present
+tenant_provisioning_manifest,tenant_provisioning_manifest_singleton_check,CHECK,table_absent_conditionally,CHECK (singleton),,Creation depends on module route; no manifest is present
+inventory_physical,inventory_physical_closed_by_global_fkey,FOREIGN KEY,tenant_only,,FOREIGN KEY (closed_by_global) REFERENCES users(id) ON DELETE SET NULL,"Present in tenant, not declared by provisioner source parser"
+inventory_physical,inventory_physical_created_by_global_fkey,FOREIGN KEY,tenant_only,,FOREIGN KEY (created_by_global) REFERENCES users(id) ON DELETE SET NULL,"Present in tenant, not declared by provisioner source parser"

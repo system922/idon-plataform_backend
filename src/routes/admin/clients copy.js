@@ -531,10 +531,14 @@ router.put('/businesses/:businessId/subscription/:subId', async (req, res, next)
     const { billing_period, billing_day, discount_percentage, status } = req.body;
 
     const { rows: modRows } = await query(`
-      SELECT m.price_monthly, m.price_annual
+      SELECT m.id, COALESCE(m.price_monthly, 0) AS price_monthly,
+             COALESCE(m.price_annual, 0) AS price_annual
       FROM public.business_modules bm
       JOIN public.modules m ON bm.module_id = m.id
-      WHERE bm.business_id=$1 AND bm.is_active=TRUE
+      WHERE bm.business_id=$1
+        AND bm.is_active=TRUE
+        AND m.id IS NOT NULL
+        AND m.is_active=TRUE
     `, [businessId]);
 
     const base_monthly = modRows.reduce((s, m) => s + parseFloat(m.price_monthly || 0), 0);
@@ -556,6 +560,7 @@ router.put('/businesses/:businessId/subscription/:subId', async (req, res, next)
 
     await query('DELETE FROM public.subscription_line_items WHERE subscription_id = $1', [subId]);
     for (const mod of modRows) {
+      if (!mod.id) continue;
       const unitPrice = billing_period === 'monthly' ? mod.price_monthly : mod.price_annual;
       await query(`
         INSERT INTO public.subscription_line_items

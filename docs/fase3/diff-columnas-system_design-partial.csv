@@ -1,0 +1,18 @@
+schema,table,column,diff_status,provisioner_type_and_nullability,historical_snapshot,notes
+tenant_system_design,pos_orders,customer_document_number,missing_in_snapshot,"VARCHAR(20), nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,customer_email,missing_in_snapshot,"VARCHAR(255), nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,collaborator_id,missing_in_snapshot,"UUID, nullable, FK employees(id)",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,branch_id,missing_in_snapshot,"INTEGER, nullable, FK branches(id)",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,emission_point_id,missing_in_snapshot,"INTEGER, nullable, FK emission_points(id)",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,session_id,missing_in_snapshot,"UUID, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,journey_id,missing_in_snapshot,"UUID, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_status,missing_in_snapshot,"VARCHAR(20) NOT NULL DEFAULT 'pending'",absent,Snapshot critical-columns only; default prevents missing-value backfill blocker by itself
+tenant_system_design,pos_orders,print_consumer_id,missing_in_snapshot,"UUID, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_claim_token,missing_in_snapshot,"UUID, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_claimed_at,missing_in_snapshot,"TIMESTAMPTZ, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_claim_expires_at,missing_in_snapshot,"TIMESTAMPTZ, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_printing_at,missing_in_snapshot,"TIMESTAMPTZ, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_failed_at,missing_in_snapshot,"TIMESTAMPTZ, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_retry_count,missing_in_snapshot,"INTEGER NOT NULL DEFAULT 0",absent,Snapshot critical-columns only; default prevents missing-value backfill blocker by itself
+tenant_system_design,pos_orders,print_last_error,missing_in_snapshot,"TEXT, nullable",absent,Snapshot critical-columns only
+tenant_system_design,pos_orders,print_attempt_id,missing_in_snapshot,"UUID, nullable",absent,Snapshot critical-columns only

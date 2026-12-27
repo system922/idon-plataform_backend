@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,payments,true,true,id
+production,payments,false,true,transaction_id
+development,payments,true,true,id
+development,payments,false,true,transaction_id

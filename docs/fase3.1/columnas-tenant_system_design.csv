@@ -1,0 +1,507 @@
+﻿table_name,column_name,data_type,udt_name,is_nullable,column_default,is_identity,is_generated,character_maximum_length,numeric_precision,numeric_scale
+accounts_payable,id,integer,int4,NO,nextval('tenant_system_design.accounts_payable_id_seq'::regclass),NO,NEVER,,32,0
+accounts_payable,invoice_number,character varying,varchar,YES,,NO,NEVER,50,,
+accounts_payable,supplier_name,character varying,varchar,NO,,NO,NEVER,255,,
+accounts_payable,supplier_id,uuid,uuid,YES,,NO,NEVER,,,
+accounts_payable,amount,numeric,numeric,NO,0,NO,NEVER,,10,2
+accounts_payable,paid_amount,numeric,numeric,YES,0,NO,NEVER,,10,2
+accounts_payable,balance,numeric,numeric,YES,0,NO,NEVER,,10,2
+accounts_payable,issue_date,date,date,YES,CURRENT_DATE,NO,NEVER,,,
+accounts_payable,due_date,date,date,NO,,NO,NEVER,,,
+accounts_payable,paid_date,date,date,YES,,NO,NEVER,,,
+accounts_payable,status,character varying,varchar,YES,'pending'::character varying,NO,NEVER,20,,
+accounts_payable,type,character varying,varchar,YES,'purchase'::character varying,NO,NEVER,30,,
+accounts_payable,description,text,text,YES,,NO,NEVER,,,
+accounts_payable,category,character varying,varchar,YES,,NO,NEVER,100,,
+accounts_payable,notes,text,text,YES,,NO,NEVER,,,
+accounts_payable,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+accounts_payable,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+accounts_payable_payments,id,integer,int4,NO,nextval('tenant_system_design.accounts_payable_payments_id_seq'::regclass),NO,NEVER,,32,0
+accounts_payable_payments,payable_id,integer,int4,NO,,NO,NEVER,,32,0
+accounts_payable_payments,payment_date,date,date,YES,CURRENT_DATE,NO,NEVER,,,
+accounts_payable_payments,amount,numeric,numeric,NO,,NO,NEVER,,10,2
+accounts_payable_payments,payment_method,character varying,varchar,YES,'cash'::character varying,NO,NEVER,50,,
+accounts_payable_payments,reference_number,character varying,varchar,YES,,NO,NEVER,100,,
+accounts_payable_payments,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+accounts_receivable,id,integer,int4,NO,nextval('tenant_system_design.accounts_receivable_id_seq'::regclass),NO,NEVER,,32,0
+accounts_receivable,order_number,character varying,varchar,YES,,NO,NEVER,50,,
+accounts_receivable,invoice_number,character varying,varchar,YES,,NO,NEVER,50,,
+accounts_receivable,customer_id,uuid,uuid,YES,,NO,NEVER,,,
+accounts_receivable,customer_name,character varying,varchar,YES,,NO,NEVER,255,,
+accounts_receivable,amount,numeric,numeric,NO,0,NO,NEVER,,10,2
+accounts_receivable,paid_amount,numeric,numeric,YES,0,NO,NEVER,,10,2
+accounts_receivable,balance,numeric,numeric,YES,0,NO,NEVER,,10,2
+accounts_receivable,issue_date,date,date,YES,CURRENT_DATE,NO,NEVER,,,
+accounts_receivable,due_date,date,date,YES,,NO,NEVER,,,
+accounts_receivable,status,character varying,varchar,YES,'pending'::character varying,NO,NEVER,20,,
+accounts_receivable,description,text,text,YES,,NO,NEVER,,,
+accounts_receivable,notes,text,text,YES,,NO,NEVER,,,
+accounts_receivable,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+accounts_receivable,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+audit_logs,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+audit_logs,user_id,uuid,uuid,YES,,NO,NEVER,,,
+audit_logs,table_name,character varying,varchar,YES,,NO,NEVER,100,,
+audit_logs,action,character varying,varchar,YES,,NO,NEVER,20,,
+audit_logs,record_id,uuid,uuid,YES,,NO,NEVER,,,
+audit_logs,old_values,jsonb,jsonb,YES,,NO,NEVER,,,
+audit_logs,new_values,jsonb,jsonb,YES,,NO,NEVER,,,
+audit_logs,description,text,text,YES,,NO,NEVER,,,
+audit_logs,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+business_profile,id,integer,int4,NO,1,NO,NEVER,,32,0
+business_profile,legal_name,character varying,varchar,NO,,NO,NEVER,255,,
+business_profile,tax_id,character varying,varchar,YES,,NO,NEVER,50,,
+business_profile,email,character varying,varchar,YES,,NO,NEVER,255,,
+business_profile,phone,character varying,varchar,YES,,NO,NEVER,20,,
+business_profile,address,text,text,YES,,NO,NEVER,,,
+business_profile,city,character varying,varchar,YES,,NO,NEVER,100,,
+business_profile,province,character varying,varchar,YES,,NO,NEVER,100,,
+business_profile,establishment_code,character varying,varchar,YES,,NO,NEVER,20,,
+business_profile,emission_point_code,character varying,varchar,YES,,NO,NEVER,20,,
+business_profile,sri_environment,character varying,varchar,YES,'test'::character varying,NO,NEVER,20,,
+business_profile,invoice_sequences,jsonb,jsonb,YES,'{}'::jsonb,NO,NEVER,,,
+business_profile,logo_url,character varying,varchar,YES,,NO,NEVER,500,,
+business_profile,website,character varying,varchar,YES,,NO,NEVER,255,,
+business_profile,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+business_profile,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+cash_register_closing,id,integer,int4,NO,nextval('tenant_system_design.cash_register_closing_id_seq'::regclass),NO,NEVER,,32,0
+cash_register_closing,closing_user_id,character varying,varchar,NO,,NO,NEVER,50,,
+cash_register_closing,closing_date,date,date,NO,,NO,NEVER,,,
+cash_register_closing,closing_time,time without time zone,time,NO,CURRENT_TIME,NO,NEVER,,,
+cash_register_closing,cash_counted,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,cash_system,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,diff_cash,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,transfer_counted,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,transfer_system,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,diff_transfer,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,card_counted,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,card_system,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,diff_card,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,orders_counted,integer,int4,NO,,NO,NEVER,,32,0
+cash_register_closing,orders_system,integer,int4,NO,,NO,NEVER,,32,0
+cash_register_closing,diff_orders,integer,int4,NO,,NO,NEVER,,32,0
+cash_register_closing,extras,jsonb,jsonb,YES,,NO,NEVER,,,
+cash_register_closing,expenses_total,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,total_counted,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,total_system,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,diff_total,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,net_system,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,net_counted,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,diff_net,numeric,numeric,NO,,NO,NEVER,,14,2
+cash_register_closing,remarks,text,text,YES,,NO,NEVER,,,
+cash_register_closing,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+cash_register_openings,id,integer,int4,NO,nextval('tenant_system_design.cash_register_openings_id_seq'::regclass),NO,NEVER,,32,0
+cash_register_openings,user_id,character varying,varchar,NO,,NO,NEVER,100,,
+cash_register_openings,date,date,date,NO,,NO,NEVER,,,
+cash_register_openings,moneda_001,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,moneda_005,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,moneda_010,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,moneda_025,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,moneda_050,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,moneda_100,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,billete_1,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,billete_5,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,billete_10,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,billete_20,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,billete_50,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,billete_100,integer,int4,NO,0,NO,NEVER,,32,0
+cash_register_openings,total_efectivo,numeric,numeric,NO,0,NO,NEVER,,14,2
+cash_register_openings,monto_banca,numeric,numeric,NO,0,NO,NEVER,,14,2
+cash_register_openings,total_inicial,numeric,numeric,NO,0,NO,NEVER,,14,2
+cash_register_openings,observaciones,text,text,YES,,NO,NEVER,,,
+cash_register_openings,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+categories,id,integer,int4,NO,nextval('tenant_system_design.categories_id_seq'::regclass),NO,NEVER,,32,0
+categories,name,character varying,varchar,NO,,NO,NEVER,100,,
+categories,description,character varying,varchar,YES,,NO,NEVER,250,,
+categories,is_active,boolean,bool,YES,true,NO,NEVER,,,
+categories,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+categories,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+coupons,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+coupons,code,character varying,varchar,NO,,NO,NEVER,50,,
+coupons,discount_id,uuid,uuid,NO,,NO,NEVER,,,
+coupons,is_single_use,boolean,bool,YES,true,NO,NEVER,,,
+coupons,max_uses,integer,int4,YES,,NO,NEVER,,32,0
+coupons,used_count,integer,int4,YES,0,NO,NEVER,,32,0
+coupons,expires_at,timestamp without time zone,timestamp,YES,,NO,NEVER,,,
+coupons,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+coupons,created_by,uuid,uuid,YES,,NO,NEVER,,,
+credit_notes,id,integer,int4,NO,nextval('tenant_system_design.credit_notes_id_seq'::regclass),NO,NEVER,,32,0
+credit_notes,invoice_id,uuid,uuid,YES,,NO,NEVER,,,
+credit_notes,reference_invoice,character varying,varchar,YES,,NO,NEVER,50,,
+credit_notes,credit_note_number,character varying,varchar,YES,,NO,NEVER,50,,
+credit_notes,reason,text,text,NO,,NO,NEVER,,,
+credit_notes,items,jsonb,jsonb,YES,'[]'::jsonb,NO,NEVER,,,
+credit_notes,subtotal,numeric,numeric,YES,0,NO,NEVER,,10,2
+credit_notes,iva_amount,numeric,numeric,YES,0,NO,NEVER,,10,2
+credit_notes,discount_amount,numeric,numeric,YES,0,NO,NEVER,,10,2
+credit_notes,total,numeric,numeric,YES,0,NO,NEVER,,10,2
+credit_notes,remaining_balance,numeric,numeric,YES,0,NO,NEVER,,10,2
+credit_notes,customer_name,character varying,varchar,YES,,NO,NEVER,255,,
+credit_notes,customer_ruc,character varying,varchar,YES,,NO,NEVER,20,,
+credit_notes,customer_email,character varying,varchar,YES,,NO,NEVER,255,,
+credit_notes,status,character varying,varchar,YES,'emitida'::character varying,NO,NEVER,20,,
+credit_notes,access_key,character varying,varchar,YES,,NO,NEVER,60,,
+credit_notes,auth_number,character varying,varchar,YES,,NO,NEVER,60,,
+credit_notes,auth_date,timestamp with time zone,timestamptz,YES,,NO,NEVER,,,
+credit_notes,signed_xml,text,text,YES,,NO,NEVER,,,
+credit_notes,sri_message,text,text,YES,,NO,NEVER,,,
+credit_notes,sri_json,jsonb,jsonb,YES,,NO,NEVER,,,
+credit_notes,emission_date,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+credit_notes,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+credit_notes,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+crm_custom_segments,id,integer,int4,NO,nextval('tenant_system_design.crm_custom_segments_id_seq'::regclass),NO,NEVER,,32,0
+crm_custom_segments,name,character varying,varchar,NO,,NO,NEVER,255,,
+crm_custom_segments,description,text,text,YES,,NO,NEVER,,,
+crm_custom_segments,color,character varying,varchar,YES,'#6842fe'::character varying,NO,NEVER,20,,
+crm_custom_segments,conditions,jsonb,jsonb,YES,'{}'::jsonb,NO,NEVER,,,
+crm_custom_segments,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+crm_custom_segments,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+crm_interactions,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+crm_interactions,customer_id,uuid,uuid,NO,,NO,NEVER,,,
+crm_interactions,type,character varying,varchar,NO,,NO,NEVER,50,,
+crm_interactions,subject,character varying,varchar,YES,,NO,NEVER,255,,
+crm_interactions,description,text,text,YES,,NO,NEVER,,,
+crm_interactions,created_by,uuid,uuid,YES,,NO,NEVER,,,
+crm_interactions,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+customers,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+customers,name,character varying,varchar,NO,,NO,NEVER,255,,
+customers,email,character varying,varchar,YES,,NO,NEVER,255,,
+customers,phone,character varying,varchar,YES,,NO,NEVER,20,,
+customers,document_type,character varying,varchar,YES,'cedula'::character varying,NO,NEVER,20,,
+customers,document_number,character varying,varchar,YES,,NO,NEVER,50,,
+customers,address,text,text,YES,,NO,NEVER,,,
+customers,notes,text,text,YES,,NO,NEVER,,,
+customers,is_active,boolean,bool,YES,true,NO,NEVER,,,
+customers,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+customers,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+daily_order_counter,id,integer,int4,NO,nextval('tenant_system_design.daily_order_counter_id_seq'::regclass),NO,NEVER,,32,0
+daily_order_counter,order_date,date,date,NO,,NO,NEVER,,,
+daily_order_counter,last_number,integer,int4,NO,0,NO,NEVER,,32,0
+daily_order_counter,created_at,timestamp without time zone,timestamp,YES,(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil'::text),NO,NEVER,,,
+daily_order_counter,updated_at,timestamp without time zone,timestamp,YES,(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil'::text),NO,NEVER,,,
+einvoice_config,id,integer,int4,NO,1,NO,NEVER,,32,0
+einvoice_config,ruc,character varying,varchar,YES,,NO,NEVER,13,,
+einvoice_config,razon_social,character varying,varchar,YES,,NO,NEVER,300,,
+einvoice_config,nombre_comercial,character varying,varchar,YES,,NO,NEVER,300,,
+einvoice_config,direccion_matriz,character varying,varchar,YES,,NO,NEVER,300,,
+einvoice_config,direccion_establecimiento,character varying,varchar,YES,,NO,NEVER,300,,
+einvoice_config,contribuyente_especial,character varying,varchar,YES,,NO,NEVER,50,,
+einvoice_config,obligado_contabilidad,boolean,bool,YES,false,NO,NEVER,,,
+einvoice_config,ambiente,character varying,varchar,YES,'1'::character varying,NO,NEVER,2,,
+einvoice_config,serie_estab,character varying,varchar,YES,'001'::character varying,NO,NEVER,3,,
+einvoice_config,serie_pto_emision,character varying,varchar,YES,'001'::character varying,NO,NEVER,3,,
+einvoice_config,secuencial_actual,integer,int4,YES,1,NO,NEVER,,32,0
+einvoice_config,secuencial_credit_notes,integer,int4,YES,1,NO,NEVER,,32,0
+einvoice_config,p12_path,text,text,YES,,NO,NEVER,,,
+einvoice_config,p12_password,text,text,YES,,NO,NEVER,,,
+einvoice_config,p12_base64,text,text,YES,,NO,NEVER,,,
+einvoice_config,cert_valid_until,date,date,YES,,NO,NEVER,,,
+einvoice_config,has_signature,boolean,bool,YES,false,NO,NEVER,,,
+einvoice_config,logo_url,text,text,YES,,NO,NEVER,,,
+einvoice_config,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+einvoices,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+einvoices,order_id,uuid,uuid,YES,,NO,NEVER,,,
+einvoices,invoice_number,character varying,varchar,YES,,NO,NEVER,20,,
+einvoices,access_key,character varying,varchar,YES,,NO,NEVER,49,,
+einvoices,auth_number,character varying,varchar,YES,,NO,NEVER,49,,
+einvoices,customer_id,uuid,uuid,YES,,NO,NEVER,,,
+einvoices,customer_name,character varying,varchar,YES,,NO,NEVER,300,,
+einvoices,customer_ruc,character varying,varchar,YES,,NO,NEVER,20,,
+einvoices,customer_email,character varying,varchar,YES,,NO,NEVER,200,,
+einvoices,customer_phone,character varying,varchar,YES,,NO,NEVER,20,,
+einvoices,subtotal,numeric,numeric,YES,0,NO,NEVER,,10,2
+einvoices,iva_amount,numeric,numeric,YES,0,NO,NEVER,,10,2
+einvoices,total,numeric,numeric,YES,0,NO,NEVER,,10,2
+einvoices,discount_amount,numeric,numeric,YES,0,NO,NEVER,,10,2
+einvoices,items,jsonb,jsonb,YES,,NO,NEVER,,,
+einvoices,signed_xml,text,text,YES,,NO,NEVER,,,
+einvoices,status,character varying,varchar,YES,'pendiente'::character varying,NO,NEVER,30,,
+einvoices,sri_message,text,text,YES,,NO,NEVER,,,
+einvoices,sri_json,jsonb,jsonb,YES,,NO,NEVER,,,
+einvoices,emission_date,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+einvoices,auth_date,timestamp with time zone,timestamptz,YES,,NO,NEVER,,,
+einvoices,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+einvoices,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+einvoices,credited_amount,numeric,numeric,YES,0,NO,NEVER,,10,2
+email_campaigns,id,integer,int4,NO,nextval('tenant_system_design.email_campaigns_id_seq'::regclass),NO,NEVER,,32,0
+email_campaigns,title,character varying,varchar,NO,,NO,NEVER,255,,
+email_campaigns,subject,character varying,varchar,NO,,NO,NEVER,500,,
+email_campaigns,content,text,text,NO,,NO,NEVER,,,
+email_campaigns,image_url,text,text,YES,,NO,NEVER,,,
+email_campaigns,is_active,boolean,bool,YES,true,NO,NEVER,,,
+email_campaigns,sent_at,timestamp with time zone,timestamptz,YES,,NO,NEVER,,,
+email_campaigns,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+email_campaigns,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+employees,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+employees,user_id,uuid,uuid,YES,,NO,NEVER,,,
+employees,full_name,character varying,varchar,NO,,NO,NEVER,255,,
+employees,email,character varying,varchar,YES,,NO,NEVER,255,,
+employees,phone,character varying,varchar,YES,,NO,NEVER,20,,
+employees,position,character varying,varchar,YES,,NO,NEVER,100,,
+employees,department,character varying,varchar,YES,,NO,NEVER,100,,
+employees,document_number,character varying,varchar,YES,,NO,NEVER,50,,
+employees,salary,numeric,numeric,YES,,NO,NEVER,,12,2
+employees,payment_type,character varying,varchar,YES,'hourly'::character varying,NO,NEVER,20,,
+employees,hired_at,date,date,YES,,NO,NEVER,,,
+employees,status,character varying,varchar,YES,'active'::character varying,NO,NEVER,20,,
+employees,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+employees,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+expense_categories,id,integer,int4,NO,nextval('tenant_system_design.expense_categories_id_seq'::regclass),NO,NEVER,,32,0
+expense_categories,name,character varying,varchar,NO,,NO,NEVER,100,,
+expense_categories,color,character varying,varchar,YES,'#95a5a6'::character varying,NO,NEVER,7,,
+expense_categories,is_active,boolean,bool,YES,true,NO,NEVER,,,
+expense_categories,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+expense_categories,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+expenses,id,integer,int4,NO,nextval('tenant_system_design.expenses_id_seq'::regclass),NO,NEVER,,32,0
+expenses,reference,character varying,varchar,YES,,NO,NEVER,100,,
+expenses,description,character varying,varchar,YES,,NO,NEVER,500,,
+expenses,amount,numeric,numeric,NO,0,NO,NEVER,,10,2
+expenses,date,date,date,NO,CURRENT_DATE,NO,NEVER,,,
+expenses,category_id,integer,int4,YES,,NO,NEVER,,32,0
+expenses,supplier,character varying,varchar,YES,,NO,NEVER,255,,
+expenses,notes,text,text,YES,,NO,NEVER,,,
+expenses,created_by,uuid,uuid,YES,,NO,NEVER,,,
+expenses,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+expenses,updated_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+income_categories,id,integer,int4,NO,nextval('tenant_system_design.income_categories_id_seq'::regclass),NO,NEVER,,32,0
+income_categories,name,character varying,varchar,NO,,NO,NEVER,100,,
+income_categories,color,character varying,varchar,YES,'#27ae60'::character varying,NO,NEVER,7,,
+income_categories,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+incomes,id,integer,int4,NO,nextval('tenant_system_design.incomes_id_seq'::regclass),NO,NEVER,,32,0
+incomes,date,date,date,NO,CURRENT_DATE,NO,NEVER,,,
+incomes,category_id,integer,int4,YES,,NO,NEVER,,32,0
+incomes,description,character varying,varchar,YES,,NO,NEVER,500,,
+incomes,amount,numeric,numeric,NO,0,NO,NEVER,,10,2
+incomes,reference,character varying,varchar,YES,,NO,NEVER,100,,
+incomes,created_by,uuid,uuid,YES,,NO,NEVER,,,
+incomes,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+incomes_extras,id,integer,int4,NO,nextval('tenant_system_design.incomes_extras_id_seq'::regclass),NO,NEVER,,32,0
+incomes_extras,date,date,date,NO,,NO,NEVER,,,
+incomes_extras,amount,numeric,numeric,NO,,NO,NEVER,,10,2
+incomes_extras,payment_method,character varying,varchar,NO,'cash'::character varying,NO,NEVER,20,,
+incomes_extras,description,text,text,YES,,NO,NEVER,,,
+incomes_extras,user_id,character varying,varchar,YES,,NO,NEVER,100,,
+incomes_extras,user_name,character varying,varchar,YES,,NO,NEVER,200,,
+incomes_extras,created_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+inventory_movements,id,integer,int4,NO,nextval('tenant_system_design.inventory_movements_id_seq'::regclass),NO,NEVER,,32,0
+inventory_movements,product_id,uuid,uuid,NO,,NO,NEVER,,,
+inventory_movements,type,character varying,varchar,NO,,NO,NEVER,20,,
+inventory_movements,quantity,integer,int4,NO,,NO,NEVER,,32,0
+inventory_movements,unit_cost,numeric,numeric,YES,,NO,NEVER,,12,2
+inventory_movements,notes,text,text,YES,,NO,NEVER,,,
+inventory_movements,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+inventory_movements,applied,boolean,bool,YES,false,NO,NEVER,,,
+inventory_movements,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+inventory_movements,reference_id,text,text,YES,,NO,NEVER,,,
+inventory_physical,id,integer,int4,NO,nextval('tenant_system_design.inventory_physical_id_seq'::regclass),NO,NEVER,,32,0
+inventory_physical,name,character varying,varchar,YES,,NO,NEVER,150,,
+inventory_physical,status,character varying,varchar,NO,'open'::character varying,NO,NEVER,20,,
+inventory_physical,started_date,date,date,NO,CURRENT_DATE,NO,NEVER,,,
+inventory_physical,started_time,time without time zone,time,NO,CURRENT_TIME,NO,NEVER,,,
+inventory_physical,closed_date,date,date,YES,,NO,NEVER,,,
+inventory_physical,closed_time,time without time zone,time,YES,,NO,NEVER,,,
+inventory_physical,total_items,integer,int4,YES,0,NO,NEVER,,32,0
+inventory_physical,counted_items,integer,int4,YES,0,NO,NEVER,,32,0
+inventory_physical,pending_items,integer,int4,YES,0,NO,NEVER,,32,0
+inventory_physical,notes,text,text,YES,,NO,NEVER,,,
+inventory_physical,created_by_global,uuid,uuid,YES,,NO,NEVER,,,
+inventory_physical,created_by_tenant,uuid,uuid,YES,,NO,NEVER,,,
+inventory_physical,closed_by_global,uuid,uuid,YES,,NO,NEVER,,,
+inventory_physical,closed_by_tenant,uuid,uuid,YES,,NO,NEVER,,,
+inventory_physical,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+inventory_physical,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+inventory_physical_categories,id,integer,int4,NO,nextval('tenant_system_design.inventory_physical_categories_id_seq'::regclass),NO,NEVER,,32,0
+inventory_physical_categories,inventory_id,integer,int4,NO,,NO,NEVER,,32,0
+inventory_physical_categories,category_id,integer,int4,NO,,NO,NEVER,,32,0
+inventory_physical_items,id,integer,int4,NO,nextval('tenant_system_design.inventory_physical_items_id_seq'::regclass),NO,NEVER,,32,0
+inventory_physical_items,inventory_id,integer,int4,NO,,NO,NEVER,,32,0
+inventory_physical_items,product_id,uuid,uuid,NO,,NO,NEVER,,,
+inventory_physical_items,product_name,character varying,varchar,NO,,NO,NEVER,255,,
+inventory_physical_items,system_stock,integer,int4,NO,,NO,NEVER,,32,0
+inventory_physical_items,counted_stock,integer,int4,YES,,NO,NEVER,,32,0
+inventory_physical_items,difference,integer,int4,YES,,NO,NEVER,,32,0
+inventory_physical_items,status,character varying,varchar,NO,'pending'::character varying,NO,NEVER,20,,
+inventory_physical_items,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+order_collaborators,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+order_collaborators,order_id,uuid,uuid,NO,,NO,NEVER,,,
+order_collaborators,collaborator_id,uuid,uuid,NO,,NO,NEVER,,,
+order_collaborators,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+pos_discounts,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+pos_discounts,name,character varying,varchar,NO,,NO,NEVER,100,,
+pos_discounts,description,text,text,YES,,NO,NEVER,,,
+pos_discounts,type,character varying,varchar,NO,,NO,NEVER,20,,
+pos_discounts,value,numeric,numeric,NO,,NO,NEVER,,10,2
+pos_discounts,applies_to,character varying,varchar,YES,'order'::character varying,NO,NEVER,20,,
+pos_discounts,product_id,uuid,uuid,YES,,NO,NEVER,,,
+pos_discounts,category_id,integer,int4,YES,,NO,NEVER,,32,0
+pos_discounts,min_amount,numeric,numeric,YES,0,NO,NEVER,,12,2
+pos_discounts,max_discount,numeric,numeric,YES,,NO,NEVER,,12,2
+pos_discounts,min_quantity,integer,int4,YES,1,NO,NEVER,,32,0
+pos_discounts,code,character varying,varchar,YES,,NO,NEVER,50,,
+pos_discounts,usage_limit,integer,int4,YES,,NO,NEVER,,32,0
+pos_discounts,used_count,integer,int4,YES,0,NO,NEVER,,32,0
+pos_discounts,per_user_limit,integer,int4,YES,,NO,NEVER,,32,0
+pos_discounts,days_of_week,ARRAY,_int4,YES,,NO,NEVER,,,
+pos_discounts,start_time,time without time zone,time,YES,,NO,NEVER,,,
+pos_discounts,end_time,time without time zone,time,YES,,NO,NEVER,,,
+pos_discounts,start_date,timestamp without time zone,timestamp,YES,,NO,NEVER,,,
+pos_discounts,end_date,timestamp without time zone,timestamp,YES,,NO,NEVER,,,
+pos_discounts,stackable,boolean,bool,YES,false,NO,NEVER,,,
+pos_discounts,priority,integer,int4,YES,0,NO,NEVER,,32,0
+pos_discounts,customer_segment,character varying,varchar,YES,'all'::character varying,NO,NEVER,20,,
+pos_discounts,is_active,boolean,bool,YES,true,NO,NEVER,,,
+pos_discounts,created_by,uuid,uuid,YES,,NO,NEVER,,,
+pos_discounts,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+pos_discounts,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+pos_order_discounts,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+pos_order_discounts,order_id,uuid,uuid,NO,,NO,NEVER,,,
+pos_order_discounts,discount_id,uuid,uuid,YES,,NO,NEVER,,,
+pos_order_discounts,discount_name,character varying,varchar,YES,,NO,NEVER,100,,
+pos_order_discounts,discount_type,character varying,varchar,YES,,NO,NEVER,20,,
+pos_order_discounts,discount_value,numeric,numeric,YES,,NO,NEVER,,10,2
+pos_order_discounts,amount,numeric,numeric,NO,,NO,NEVER,,12,2
+pos_order_discounts,original_subtotal,numeric,numeric,YES,,NO,NEVER,,12,2
+pos_order_discounts,final_subtotal,numeric,numeric,YES,,NO,NEVER,,12,2
+pos_order_discounts,coupon_code,character varying,varchar,YES,,NO,NEVER,50,,
+pos_order_discounts,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+pos_order_items,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+pos_order_items,order_id,uuid,uuid,NO,,NO,NEVER,,,
+pos_order_items,product_id,uuid,uuid,NO,,NO,NEVER,,,
+pos_order_items,product_name,character varying,varchar,NO,''::character varying,NO,NEVER,255,,
+pos_order_items,code,character varying,varchar,YES,,NO,NEVER,50,,
+pos_order_items,quantity,integer,int4,NO,1,NO,NEVER,,32,0
+pos_order_items,unit_price,numeric,numeric,NO,0,NO,NEVER,,12,2
+pos_order_items,tax_rate,numeric,numeric,NO,0,NO,NEVER,,10,2
+pos_order_items,iva_amount,numeric,numeric,NO,0,NO,NEVER,,10,2
+pos_order_items,line_total,numeric,numeric,NO,0,NO,NEVER,,12,2
+pos_order_items,notes,text,text,YES,,NO,NEVER,,,
+pos_order_items,paid,boolean,bool,YES,false,NO,NEVER,,,
+pos_order_items,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+pos_orders,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+pos_orders,order_number,character varying,varchar,NO,,NO,NEVER,20,,
+pos_orders,order_type,character varying,varchar,NO,'dine_in'::character varying,NO,NEVER,20,,
+pos_orders,status,USER-DEFINED,order_status,NO,'pending'::tenant_system_design.order_status,NO,NEVER,,,
+pos_orders,customer_id,uuid,uuid,YES,,NO,NEVER,,,
+pos_orders,customer_name,character varying,varchar,YES,,NO,NEVER,255,,
+pos_orders,mesa_numero,integer,int4,YES,,NO,NEVER,,32,0
+pos_orders,subtotal,numeric,numeric,NO,0,NO,NEVER,,12,2
+pos_orders,tax_rate,numeric,numeric,NO,15,NO,NEVER,,5,2
+pos_orders,tax_amount,numeric,numeric,NO,0,NO,NEVER,,12,2
+pos_orders,total,numeric,numeric,NO,0,NO,NEVER,,12,2
+pos_orders,discount_id,uuid,uuid,YES,,NO,NEVER,,,
+pos_orders,discount_amount,numeric,numeric,YES,0,NO,NEVER,,12,2
+pos_orders,notes,text,text,YES,,NO,NEVER,,,
+pos_orders,created_by,uuid,uuid,YES,,NO,NEVER,,,
+pos_orders,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+pos_orders,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+pos_orders,printed_at,timestamp without time zone,timestamp,YES,,NO,NEVER,,,
+pos_orders,printed,boolean,bool,NO,false,NO,NEVER,,,
+pos_orders,inventory_processed_at,timestamp with time zone,timestamptz,YES,,NO,NEVER,,,
+pos_payments,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+pos_payments,order_id,uuid,uuid,NO,,NO,NEVER,,,
+pos_payments,payment_method,character varying,varchar,NO,'cash'::character varying,NO,NEVER,50,,
+pos_payments,amount,numeric,numeric,NO,,NO,NEVER,,12,2
+pos_payments,reference_number,character varying,varchar,YES,,NO,NEVER,100,,
+pos_payments,status,USER-DEFINED,payment_status,NO,'pending'::tenant_system_design.payment_status,NO,NEVER,,,
+pos_payments,paid_at,timestamp without time zone,timestamp,YES,,NO,NEVER,,,
+pos_payments,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+products,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+products,code,character varying,varchar,NO,,NO,NEVER,50,,
+products,name,character varying,varchar,NO,,NO,NEVER,255,,
+products,description,text,text,YES,,NO,NEVER,,,
+products,category_id,integer,int4,YES,,NO,NEVER,,32,0
+products,unit_cost,numeric,numeric,YES,0,NO,NEVER,,12,2
+products,selling_price,numeric,numeric,NO,,NO,NEVER,,12,2
+products,tax_rate,numeric,numeric,YES,0,NO,NEVER,,5,2
+products,is_taxable,numeric,numeric,NO,0,NO,NEVER,,5,2
+products,is_active,boolean,bool,YES,true,NO,NEVER,,,
+products,sku,character varying,varchar,YES,,NO,NEVER,100,,
+products,barcode,character varying,varchar,YES,,NO,NEVER,100,,
+products,stock,integer,int4,YES,0,NO,NEVER,,32,0
+products,min_stock,integer,int4,YES,0,NO,NEVER,,32,0
+products,product_type,character varying,varchar,NO,'COMMERCIAL'::character varying,NO,NEVER,20,,
+products,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+products,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+raw_material_movements,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+raw_material_movements,raw_material_id,uuid,uuid,NO,,NO,NEVER,,,
+raw_material_movements,movement_type,character varying,varchar,NO,,NO,NEVER,20,,
+raw_material_movements,quantity,numeric,numeric,NO,,NO,NEVER,,12,3
+raw_material_movements,previous_stock,numeric,numeric,YES,,NO,NEVER,,12,3
+raw_material_movements,current_stock,numeric,numeric,YES,,NO,NEVER,,12,3
+raw_material_movements,reference_type,character varying,varchar,YES,,NO,NEVER,30,,
+raw_material_movements,reference_id,uuid,uuid,YES,,NO,NEVER,,,
+raw_material_movements,notes,text,text,YES,,NO,NEVER,,,
+raw_material_movements,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+raw_materials,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+raw_materials,code,character varying,varchar,NO,,NO,NEVER,50,,
+raw_materials,name,character varying,varchar,NO,,NO,NEVER,255,,
+raw_materials,description,text,text,YES,,NO,NEVER,,,
+raw_materials,unit,character varying,varchar,NO,,NO,NEVER,30,,
+raw_materials,stock,numeric,numeric,NO,0,NO,NEVER,,12,3
+raw_materials,min_stock,numeric,numeric,NO,0,NO,NEVER,,12,3
+raw_materials,unit_cost,numeric,numeric,NO,0,NO,NEVER,,12,2
+raw_materials,barcode,character varying,varchar,YES,,NO,NEVER,100,,
+raw_materials,sku,character varying,varchar,YES,,NO,NEVER,100,,
+raw_materials,is_active,boolean,bool,YES,true,NO,NEVER,,,
+raw_materials,is_composite,boolean,bool,YES,false,NO,NEVER,,,
+raw_materials,recipe_id,uuid,uuid,YES,,NO,NEVER,,,
+raw_materials,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+raw_materials,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+receivable_payments,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+receivable_payments,receivable_id,integer,int4,NO,,NO,NEVER,,32,0
+receivable_payments,amount,numeric,numeric,NO,,NO,NEVER,,12,2
+receivable_payments,payment_method,character varying,varchar,NO,'efectivo'::character varying,NO,NEVER,50,,
+receivable_payments,reference_number,character varying,varchar,YES,,NO,NEVER,100,,
+receivable_payments,user_id,uuid,uuid,YES,,NO,NEVER,,,
+receivable_payments,notes,text,text,YES,,NO,NEVER,,,
+receivable_payments,paid_at,timestamp with time zone,timestamptz,NO,now(),NO,NEVER,,,
+receivable_payments,created_at,timestamp with time zone,timestamptz,NO,now(),NO,NEVER,,,
+recipe_ingredients,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+recipe_ingredients,recipe_id,uuid,uuid,NO,,NO,NEVER,,,
+recipe_ingredients,raw_material_id,uuid,uuid,NO,,NO,NEVER,,,
+recipe_ingredients,quantity,numeric,numeric,NO,,NO,NEVER,,12,3
+recipe_ingredients,unit,character varying,varchar,YES,,NO,NEVER,30,,
+recipe_ingredients,unit_cost,numeric,numeric,YES,,NO,NEVER,,12,2
+recipe_ingredients,total_cost,numeric,numeric,YES,,NO,NEVER,,12,2
+recipe_ingredients,conversion_factor,numeric,numeric,YES,1,NO,NEVER,,12,3
+recipe_ingredients,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+recipes,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+recipes,product_id,uuid,uuid,NO,,NO,NEVER,,,
+recipes,description,text,text,YES,,NO,NEVER,,,
+recipes,yield_qty,numeric,numeric,YES,1,NO,NEVER,,10,2
+recipes,yield_unit,character varying,varchar,YES,'unidad'::character varying,NO,NEVER,50,,
+recipes,total_cost,numeric,numeric,YES,0,NO,NEVER,,12,2
+recipes,is_active,boolean,bool,YES,true,NO,NEVER,,,
+recipes,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+recipes,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+reports_cache,id,integer,int4,NO,nextval('tenant_system_design.reports_cache_id_seq'::regclass),NO,NEVER,,32,0
+reports_cache,report_type,character varying,varchar,NO,,NO,NEVER,100,,
+reports_cache,params,jsonb,jsonb,YES,,NO,NEVER,,,
+reports_cache,payload,jsonb,jsonb,YES,,NO,NEVER,,,
+reports_cache,generated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+reports_cache,expires_at,timestamp without time zone,timestamp,YES,,NO,NEVER,,,
+roles,id,integer,int4,NO,nextval('tenant_system_design.roles_id_seq'::regclass),NO,NEVER,,32,0
+roles,name,character varying,varchar,NO,,NO,NEVER,50,,
+roles,description,text,text,YES,,NO,NEVER,,,
+roles,permissions,jsonb,jsonb,YES,'[]'::jsonb,NO,NEVER,,,
+roles,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+schema_migrations,id,integer,int4,NO,nextval('tenant_system_design.schema_migrations_id_seq'::regclass),NO,NEVER,,32,0
+schema_migrations,version,character varying,varchar,NO,,NO,NEVER,50,,
+schema_migrations,module,character varying,varchar,NO,,NO,NEVER,100,,
+schema_migrations,description,text,text,YES,,NO,NEVER,,,
+schema_migrations,applied_at,timestamp with time zone,timestamptz,YES,now(),NO,NEVER,,,
+settings,key,character varying,varchar,NO,,NO,NEVER,100,,
+settings,value,text,text,YES,,NO,NEVER,,,
+settings,data_type,character varying,varchar,YES,,NO,NEVER,50,,
+settings,description,text,text,YES,,NO,NEVER,,,
+settings,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+settings,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+users,id,uuid,uuid,NO,gen_random_uuid(),NO,NEVER,,,
+users,email,character varying,varchar,NO,,NO,NEVER,255,,
+users,password_hash,character varying,varchar,NO,,NO,NEVER,255,,
+users,first_name,character varying,varchar,YES,,NO,NEVER,100,,
+users,last_name,character varying,varchar,YES,,NO,NEVER,100,,
+users,role_id,integer,int4,YES,,NO,NEVER,,32,0
+users,is_active,boolean,bool,YES,true,NO,NEVER,,,
+users,last_login_at,timestamp without time zone,timestamp,YES,,NO,NEVER,,,
+users,created_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,
+users,updated_at,timestamp without time zone,timestamp,YES,CURRENT_TIMESTAMP,NO,NEVER,,,

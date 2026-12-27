@@ -6,27 +6,42 @@ import {
   sendReceivableSettledEmail,
 } from '../services/receivableEmailService.js';
 import { validatePaymentEntries } from '../services/receivablePaymentUtils.js';
+import { invalidateFinancialCaches } from '../utils/financialCache.js';
+import {
+  registerPayment,
+  listPayments,
+} from '../services/receivableService.js';
+import { emitRealtimeOperation } from '../socket.js';
+import {
+  appendBranchCondition,
+  resolveBranchScope,
+} from '../utils/branchScope.js';
 
-// ─── Helper para asegurar la tabla ──────────────────────────────────────────
-async function ensureReceivablesTable(schema) {
-  await query(`
-    CREATE TABLE IF NOT EXISTS "${schema}".accounts_receivable (
-      id SERIAL PRIMARY KEY,
-      order_number VARCHAR(50),
-      customer_id UUID,
-      customer_name VARCHAR(255),
-      amount NUMERIC(10,2) NOT NULL DEFAULT 0,
-      paid_amount NUMERIC(10,2) DEFAULT 0,
-      balance NUMERIC(10,2),
-      issue_date DATE DEFAULT CURRENT_DATE,
-      due_date DATE,
-      status VARCHAR(20) DEFAULT 'pending',
-      description TEXT,
-      notes TEXT,
-      created_at TIMESTAMPTZ DEFAULT NOW(),
-      updated_at TIMESTAMPTZ DEFAULT NOW()
-    )
-  `);
+async function getRequestedBranchScope(req, schema) {
+  if (req.query.branch_id === undefined) return null;
+  return resolveBranchScope(schema, req.user, req.query.branch_id);
+}
+
+async function getCurrentBranchId(req, schema) {
+  const rawBranchId = req.branchId ?? req.user?.branchId;
+  const branchId = Number(rawBranchId);
+  if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+    const error = new Error('Valid branch context required');
+    error.status = 400;
+    throw error;
+  }
+  const scope = await resolveBranchScope(schema, req.user, String(branchId));
+  return scope.branchId;
+}
+
+function appendReceivableBranchCondition(alias, scope, params) {
+  if (!scope) return null;
+  const condition = appendBranchCondition(alias, scope, params);
+  if (!condition) return null;
+  if (scope.branchId == null && Array.isArray(scope.branchIds)) {
+    return `(${condition} OR ${alias}.branch_id IS NULL)`;
+  }
+  return condition;
 }
 
 async function getBusinessName(schema) {
@@ -45,6 +60,7 @@ export const getReceivableListLegacy = async (req, res) => {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
 
+    const branchScope = await getRequestedBranchScope(req, schema);
     const { page = 1, limit = 20, search = '', status = 'all' } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
@@ -66,6 +82,11 @@ export const getReceivableListLegacy = async (req, res) => {
       whereConditions.push(`o.status = 'pending' AND o.created_at < NOW() - INTERVAL '30 days'`);
     }
 
+    const branchCondition = appendReceivableBranchCondition('o', branchScope, params);
+    if (branchCondition) {
+      whereConditions.push(branchCondition);
+      paramIndex = params.length + 1;
+    }
     const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
 
     const countResult = await query(`
@@ -106,6 +127,8 @@ export const getReceivableListLegacy = async (req, res) => {
       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
     `, [...params, parseInt(limit), offset]);
 
+    const summaryParams = [];
+    const summaryBranchCondition = appendReceivableBranchCondition('o', branchScope, summaryParams);
     const summary = await query(`
       SELECT 
         COALESCE(SUM(CASE WHEN o.status = 'pending' THEN o.total ELSE 0 END), 0) as total_pending,
@@ -114,7 +137,8 @@ export const getReceivableListLegacy = async (req, res) => {
         COUNT(CASE WHEN o.status = 'pending' THEN 1 END) as pending_count,
         COUNT(CASE WHEN o.status = 'paid' THEN 1 END) as paid_count
       FROM "${schema}".pos_orders o
-    `);
+      ${summaryBranchCondition ? `WHERE ${summaryBranchCondition}` : ''}
+    `, summaryParams);
 
     res.json({
       success: true,
@@ -129,7 +153,7 @@ export const getReceivableListLegacy = async (req, res) => {
     });
   } catch (err) {
     console.error('Error al listar cuentas por cobrar:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 };
 
@@ -196,7 +220,6 @@ export const getReceivableDetailLegacy = async (req, res) => {
 };
 
 export const registerPaymentLegacy = async (req, res) => {
-  const client = await getClient();
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
@@ -208,44 +231,39 @@ export const registerPaymentLegacy = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Monto y método de pago requeridos' });
     }
 
-    await client.query('BEGIN');
-
-    const orderResult = await client.query(`
-      SELECT id, total, status FROM "${schema}".pos_orders WHERE id = $1
-    `, [id]);
-
-    if (orderResult.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ success: false, error: 'Orden no encontrada' });
-    }
-
-    const order = orderResult.rows[0];
-    if (order.status === 'paid') {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ success: false, error: 'Esta cuenta ya ha sido pagada' });
-    }
-
-    await client.query(`
-      INSERT INTO "${schema}".pos_payments
-        (order_id, payment_method, amount, reference_number, status, paid_at)
-      VALUES ($1, $2, $3, $4, 'completed', NOW())
-    `, [id, payment_method, amount, reference_number || null]);
-
-    await client.query(`
-      UPDATE "${schema}".pos_orders
-      SET status = 'paid', updated_at = NOW()
-      WHERE id = $1
-    `, [id]);
-
-    await client.query('COMMIT');
-
-    res.json({ success: true, message: 'Pago registrado exitosamente' });
+    const key = req.get('Idempotency-Key') ||
+      `legacy-order:${id}:${payment_method}:${Number(amount)}:${reference_number || ''}`;
+    const result = await registerPayment({
+      schemaName: schema,
+      businessId: req.businessId || req.user?.businessId,
+      branchId: req.user?.branchId || req.branchId || null,
+      emissionPointId: req.user?.emissionPointId || req.emissionPointId || null,
+      userId: req.user?.userId || req.user?.id || null,
+      orderId: id,
+      amount: Number(amount),
+      method: payment_method,
+      reference: reference_number || null,
+      idempotencyKey: key,
+      notes: 'Cobro legacy adaptado a receivableService'
+    });
+    await invalidateFinancialCaches(req.businessId);
+    emitRealtimeOperation({
+      businessId: req.businessId || req.user?.businessId,
+      branchId: req.user?.branchId || req.branchId || null,
+      emissionPointId: req.user?.emissionPointId || req.emissionPointId || null,
+      operation: 'payment',
+      action: 'created',
+      context: { receivableId: result.receivable?.receivableId }
+    });
+    res.json({
+      success: true,
+      idempotent: result.idempotent,
+      message: 'Pago registrado exitosamente',
+      data: result.receivable
+    });
   } catch (err) {
-    await client.query('ROLLBACK');
     console.error('Error al registrar pago:', err);
-    res.status(500).json({ success: false, error: err.message });
-  } finally {
-    client.release();
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 };
 
@@ -256,7 +274,7 @@ export const registerPaymentLegacy = async (req, res) => {
 export const listReceivables = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
-    await ensureReceivablesTable(schema);
+    const branchScope = await getRequestedBranchScope(req, schema);
     const { page = 1, limit = 20, search = '', status = 'all' } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
@@ -273,6 +291,11 @@ export const listReceivables = async (req, res) => {
     else if (status === 'paid') where.push(`r.status = 'paid'`);
     else if (status === 'overdue') where.push(`r.status = 'pending' AND r.due_date < CURRENT_DATE`);
 
+    const branchCondition = appendReceivableBranchCondition('r', branchScope, params);
+    if (branchCondition) {
+      where.push(branchCondition);
+      idx = params.length + 1;
+    }
     const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const countRes = await query(`SELECT COUNT(*) AS total FROM "${schema}".accounts_receivable r ${whereClause}`, params);
@@ -294,6 +317,12 @@ export const listReceivables = async (req, res) => {
       LIMIT $${idx} OFFSET $${idx + 1}
     `, [...params, parseInt(limit), offset]);
 
+    const summaryParams = [];
+    const summaryBranchCondition = appendReceivableBranchCondition(
+      'accounts_receivable',
+      branchScope,
+      summaryParams
+    );
     const summary = await query(`
       SELECT
         COALESCE(SUM(CASE WHEN status IN ('pending', 'partial') AND (due_date IS NULL OR due_date >= CURRENT_DATE) THEN balance ELSE 0 END),0) AS total_pending,
@@ -306,7 +335,8 @@ export const listReceivables = async (req, res) => {
         COUNT(CASE WHEN status IN ('pending', 'partial') AND (due_date IS NULL OR due_date >= CURRENT_DATE) THEN 1 END) AS pending_count,
         COUNT(CASE WHEN status='paid' THEN 1 END) AS paid_count
       FROM "${schema}".accounts_receivable
-    `);
+      ${summaryBranchCondition ? `WHERE ${summaryBranchCondition}` : ''}
+    `, summaryParams);
 
     res.json({
       success: true,
@@ -321,22 +351,25 @@ export const listReceivables = async (req, res) => {
     });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 };
 
 export const exportReceivablesCSV = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
-    await ensureReceivablesTable(schema);
+    const branchScope = await getRequestedBranchScope(req, schema);
+    const params = [];
+    const branchCondition = appendReceivableBranchCondition('r', branchScope, params);
     const result = await query(`
       SELECT r.order_number, r.customer_name, r.amount, r.paid_amount, r.balance,
              r.issue_date, r.due_date, r.status, r.description, r.notes, r.created_at,
              c.email AS customer_email, c.phone AS customer_phone
       FROM "${schema}".accounts_receivable r
       LEFT JOIN "${schema}".customers c ON c.id = r.customer_id
+      ${branchCondition ? `WHERE ${branchCondition}` : ''}
       ORDER BY r.created_at DESC
-    `);
+    `, params);
 
     const headers = ['N° Orden', 'Cliente', 'Email', 'Teléfono', 'Monto', 'Pagado', 'Saldo', 'Emisión', 'Vencimiento', 'Estado', 'Descripción', 'Notas'];
     const rows = result.rows.map(r => [
@@ -350,14 +383,15 @@ export const exportReceivablesCSV = async (req, res) => {
     res.send(csv);
   } catch (err) {
     console.error(err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 };
 
 export const createReceivable = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
-    await ensureReceivablesTable(schema);
+    const branchId = await getCurrentBranchId(req, schema);
+    // Provisioned accounts_receivable table: do not create it at request time.
     const {
       customer_id,
       customer_name,
@@ -388,11 +422,12 @@ export const createReceivable = async (req, res) => {
 
     const result = await query(`
       INSERT INTO "${schema}".accounts_receivable
-        (order_number, customer_id, customer_name, amount, paid_amount, balance, issue_date, due_date, status, description, notes)
-      VALUES ($1,$2,$3,$4,0,$4,$5,$6,'pending',$7,$8)
+        (order_number, customer_id, customer_name, amount, paid_amount, balance, issue_date, due_date, status, description, notes, branch_id)
+      VALUES ($1,$2,$3,$4,0,$4,$5,$6,'pending',$7,$8,$9)
       RETURNING *
-    `, [orderNum, customer_id || null, cName || 'Sin cliente', amount, issue_date || new Date(), due_date || null, description || null, notes || null]);
+    `, [orderNum, customer_id || null, cName || 'Sin cliente', amount, issue_date || new Date(), due_date || null, description || null, notes || null, branchId]);
 
+    await invalidateFinancialCaches(req.businessId);
     if (customerEmail) {
       try {
         await sendReceivableCreatedEmail({
@@ -419,7 +454,7 @@ export const createReceivable = async (req, res) => {
     res.status(201).json({ success: true, data: result.rows[0] });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 };
 
@@ -428,7 +463,8 @@ export const createReceivableFromOrder = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
-    await ensureReceivablesTable(schema);
+    const branchId = await getCurrentBranchId(req, schema);
+    // Provisioned accounts_receivable table: do not create it at request time.
 
     const {
       order_id,
@@ -442,7 +478,6 @@ export const createReceivableFromOrder = async (req, res) => {
       payment_method,
       reference_number,
       notes,
-      user_id,
       due_date
     } = req.body;
 
@@ -490,10 +525,10 @@ export const createReceivableFromOrder = async (req, res) => {
 
     const result = await client.query(`
       INSERT INTO "${schema}".accounts_receivable
-      (order_number, customer_id, customer_name, amount, paid_amount, balance, issue_date, due_date, status, description, notes, created_at, updated_at)
+      (order_number, customer_id, customer_name, amount, paid_amount, balance, issue_date, due_date, status, description, notes, branch_id, created_at, updated_at)
       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE,
               COALESCE($7::date, (CURRENT_DATE + INTERVAL '30 days')::date),
-              $8, $9, $10, NOW(), NOW())
+              $8, $9, $10, $11, NOW(), NOW())
       RETURNING *
     `, [
       order_number,
@@ -505,7 +540,8 @@ export const createReceivableFromOrder = async (req, res) => {
       dueDateValue,
       saldo > 0 ? 'pending' : 'paid',
       `Cuenta por cobrar - Orden #${order_number}`,
-      notes || null
+      notes || null,
+      branchId
     ]);
 
     const receivable = result.rows[0];
@@ -527,18 +563,19 @@ export const createReceivableFromOrder = async (req, res) => {
     // Registrar auditoría
     await client.query(`
       INSERT INTO "${schema}".audit_logs 
-      (user_id, table_name, action, record_id, new_values, description, created_at)
+      (user_id, branch_id, table_name, action, new_values, description, created_at)
       VALUES ($1, $2, $3, $4, $5, $6, NOW())
     `, [
-      user_id || null,
+      req.user?.userId || null,
+      req.user?.branchId || null,
       'accounts_receivable',
       'INSERT',
-      null,
       receivable,
       `Cuenta por cobrar creada - Orden #${order_number} - Total: $${total} - Abono: $${abono} - Saldo: $${saldo}`
     ]);
 
     await client.query('COMMIT');
+    await invalidateFinancialCaches(req.businessId);
 
     if (customerEmail) {
       try {
@@ -578,7 +615,7 @@ export const createReceivableFromOrder = async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('Error al crear cuenta por cobrar desde orden:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   } finally {
     client.release();
   }
@@ -587,7 +624,7 @@ export const createReceivableFromOrder = async (req, res) => {
 export const updateReceivable = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
-    await ensureReceivablesTable(schema);
+    // Provisioned accounts_receivable table: do not create it at request time.
     const { id } = req.params;
     const { customer_id, customer_name, amount, issue_date, due_date, status, description, notes, order_number, invoice_number } = req.body;
     const orderNum = order_number || invoice_number || null;
@@ -600,6 +637,7 @@ export const updateReceivable = async (req, res) => {
     `, [customer_id || null, customer_name || null, amount, issue_date, due_date, status || 'pending', description || null, notes || null, orderNum, id]);
 
     if (!result.rows.length) return res.status(404).json({ success: false, error: 'Cuenta no encontrada' });
+    await invalidateFinancialCaches(req.businessId);
     res.json({ success: true, data: result.rows[0] });
   } catch (err) {
     console.error(err);
@@ -612,11 +650,8 @@ export const deleteReceivable = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
-    await ensureReceivablesTable(schema);
+    // Provisioned accounts_receivable table: do not create it at request time.
     const { id } = req.params;
-
-    // Obtener user_id del body
-    const { user_id } = req.body;
 
     await client.query('BEGIN');
 
@@ -644,18 +679,19 @@ export const deleteReceivable = async (req, res) => {
     const oldValues = oldRecord.rows[0];
     await client.query(`
       INSERT INTO "${schema}".audit_logs 
-      (user_id, table_name, action, record_id, old_values, description, created_at)
+      (user_id, branch_id, table_name, action, old_values, description, created_at)
       VALUES ($1, $2, $3, $4, $5, $6, NOW())
     `, [
-      user_id || null,
+      req.user?.userId || null,
+      req.user?.branchId || null,
       'accounts_receivable',
       'DELETE',
-      null,  // ← record_id como NULL
       oldValues,
       `Cuenta por cobrar eliminada - Orden #${oldValues.order_number || 'N/A'} - Cliente: ${oldValues.customer_name || 'N/A'} - Monto: $${oldValues.amount || 0}`
     ]);
 
     await client.query('COMMIT');
+    await invalidateFinancialCaches(req.businessId);
 
     res.json({ 
       success: true, 
@@ -676,33 +712,16 @@ export const getReceivablePayments = async (req, res) => {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
     const { id } = req.params;
-    const receivable = await query(
-      `SELECT id FROM "${schema}".accounts_receivable WHERE id=$1`,
-      [id]
-    );
-    if (!receivable.rows.length) {
-      return res.status(404).json({ success: false, error: 'Cuenta no encontrada' });
-    }
-
-    const result = await query(`
-      SELECT rp.id, rp.receivable_id, rp.amount, rp.payment_method, rp.reference_number,
-             rp.user_id, rp.notes, rp.paid_at, rp.created_at,
-             COALESCE(
-               NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''),
-               NULLIF(BTRIM(CONCAT_WS(' ', pu.first_name, pu.last_name)), ''),
-               NULLIF(BTRIM(CONCAT_WS(' ', au.first_name, au.last_name)), '')
-             ) AS registered_by_name
-      FROM "${schema}".receivable_payments rp
-      LEFT JOIN "${schema}".users u ON u.id=rp.user_id
-      LEFT JOIN public.users pu ON pu.id=rp.user_id
-      LEFT JOIN public.admin_users au ON au.id=rp.user_id
-      WHERE rp.receivable_id=$1
-      ORDER BY rp.paid_at DESC, rp.created_at DESC, rp.id DESC
-    `, [id]);
-    res.json({ success: true, data: result.rows });
+    const result = await listPayments({
+      schemaName: schema,
+      businessId: req.businessId || req.user?.businessId,
+      branchId: req.user?.branchId || req.branchId || null,
+      receivableId: Number(id)
+    });
+    res.json({ success: true, data: result.payments, balance: result.balance });
   } catch (err) {
     console.error('Error al obtener historial de pagos:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 };
 
@@ -711,7 +730,7 @@ export const addPaymentToReceivable = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
-    await ensureReceivablesTable(schema);
+    // Provisioned accounts_receivable table: do not create it at request time.
     const { id } = req.params;
     const {
       payment_method,
@@ -722,7 +741,7 @@ export const addPaymentToReceivable = async (req, res) => {
       update_order = false,
       payments = [],
     } = req.body;
-    const paymentUserId = req.user?.id || req.user?.userId || user_id || null;
+    const paymentUserId = req.user?.userId || null;
     const paymentAmount = Number(amount);
     const hasPaymentDetails = Array.isArray(payments) && payments.length > 0;
 
@@ -799,49 +818,74 @@ export const addPaymentToReceivable = async (req, res) => {
       }
     }
 
-    for (const payment of paymentEntries) {
-      await client.query(`
-        INSERT INTO "${schema}".receivable_payments
-          (receivable_id, amount, payment_method, reference_number, user_id, notes, paid_at)
-        VALUES ($1, $2, $3, $4, $5, $6, NOW())
-      `, [
-        id,
-        Number(payment.amount),
-        payment.method || payment_method,
-        payment.reference_number || reference_number || null,
-        paymentUserId,
-        payment.notes || notes || null,
-      ]);
+    const paymentResults = [];
+    for (let index = 0; index < paymentEntries.length; index++) {
+      const payment = paymentEntries[index];
+      const result = await registerPayment({
+        schemaName: schema,
+        businessId: req.businessId || req.user?.businessId,
+        branchId: req.user?.branchId || req.branchId || null,
+        emissionPointId: req.user?.emissionPointId || req.emissionPointId || null,
+        userId: paymentUserId,
+        receivableId: Number(id),
+        amount: Number(payment.amount),
+        method: payment.method || payment_method,
+        reference: payment.reference_number || reference_number || null,
+        idempotencyKey: req.get('Idempotency-Key')
+          ? `${req.get('Idempotency-Key')}:${index + 1}`
+          : `legacy-receivable:${id}:${paymentAmount}:${index + 1}`,
+        notes: payment.notes || notes || null,
+        client
+      });
+      paymentResults.push(result);
     }
 
-    const oldPaidAmount = Number(rec.paid_amount) || 0;
-    const oldStatus = rec.status;
-    const newPaid = oldPaidAmount + paymentAmount;
-    const newBalance = currentBalance - paymentAmount;
-    const newStatus = newBalance <= 0 ? 'paid' : 'pending';
+    const reconciled = paymentResults[paymentResults.length - 1]?.receivable;
+    const newPaid = Number(reconciled?.paidAmount ?? rec.paid_amount) + 0;
+    const newBalance = Number(reconciled?.balance ?? Math.max(0, currentBalance - paymentAmount));
+    const newStatus = reconciled?.status ?? (newBalance <= 0 ? 'paid' : 'pending');
 
     // Guardar valores antiguos para auditoría
     const oldValues = { ...rec };
 
-    await client.query(`
-      UPDATE "${schema}".accounts_receivable
-      SET paid_amount=$1, balance=$2, status=$3, updated_at=NOW()
-      WHERE id=$4
-    `, [newPaid, Math.max(0, newBalance), newStatus, id]);
 
     if (newStatus === 'paid' && rec.order_number) {
-      if (relatedOrderId) {
-        await client.query(`
-          UPDATE "${schema}".pos_orders
-          SET status = 'paid', updated_at = NOW()
-          WHERE id = $1 AND status <> 'paid'
-        `, [relatedOrderId]);
-      } else {
-        await client.query(`
-          UPDATE "${schema}".pos_orders
-          SET status = 'paid', updated_at = NOW()
-          WHERE order_number = $1 AND status <> 'paid'
-        `, [rec.order_number]);
+      const { rows: openReceivables } = await client.query(`
+        SELECT EXISTS (
+          SELECT 1
+          FROM "${schema}".accounts_receivable
+          WHERE order_number = $1
+            AND COALESCE(balance, 0) > 0
+        ) AS has_open_receivables
+      `, [rec.order_number]);
+      if (!openReceivables[0]?.has_open_receivables) {
+        if (relatedOrderId) {
+          await client.query(`
+            UPDATE "${schema}".pos_orders
+            SET status = 'paid', updated_at = NOW()
+            WHERE id = $1 AND status <> 'paid'
+          `, [relatedOrderId]);
+        } else {
+          await client.query(`
+            UPDATE "${schema}".pos_orders
+            SET status = 'paid', updated_at = NOW()
+            WHERE order_number = $1 AND status <> 'paid'
+          `, [rec.order_number]);
+        }
+        const { rows: waterPosTables } = await client.query(
+          `SELECT to_regclass(format('%I.%I', $1, 'water_pos_sales')) IS NOT NULL AS exists`,
+          [schema]
+        );
+        if (waterPosTables[0]?.exists) {
+          await client.query(`
+            UPDATE "${schema}".water_pos_sales
+            SET status = 'paid'
+            WHERE order_id IN (
+              SELECT id FROM "${schema}".pos_orders WHERE order_number = $1
+            )
+              AND status <> 'paid'
+          `, [rec.order_number]);
+        }
       }
     }
 
@@ -870,19 +914,20 @@ export const addPaymentToReceivable = async (req, res) => {
     // Registrar auditoría - record_id = null
     await client.query(`
       INSERT INTO "${schema}".audit_logs 
-      (user_id, table_name, action, record_id, old_values, new_values, description, created_at)
+      (user_id, branch_id, table_name, action, old_values, new_values, description, created_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
     `, [
       paymentUserId,
+      req.user?.branchId || null,
       'accounts_receivable',
       'UPDATE',
-      null,  // ← record_id como NULL
       oldValues,
       updatedRecord.rows[0],
       `Pago registrado - Cuenta #${rec.order_number || id} - Monto: $${paymentAmount.toFixed(2)} - Método: ${paymentMethodSummary} - Nuevo saldo: $${newBalance.toFixed(2)}`
     ]);
 
     await client.query('COMMIT');
+    await invalidateFinancialCaches(req.businessId);
     const customerEmail = customerResult.rows[0]?.email?.trim() || null;
     if (customerEmail) {
       try {
@@ -934,6 +979,81 @@ export const addPaymentToReceivable = async (req, res) => {
   }
 };
 
+export const addPaymentToReceivableCommon = async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ success: false, error: 'Business context required' });
+    const { id } = req.params;
+    const {
+      payment_method,
+      amount,
+      reference_number,
+      notes,
+      payments = [],
+    } = req.body;
+    const paymentAmount = Number(amount);
+    if (
+      !Number.isFinite(paymentAmount) ||
+      paymentAmount <= 0 ||
+      (!payment_method && (!Array.isArray(payments) || payments.length === 0))
+    ) {
+      return res.status(400).json({ success: false, error: 'Monto y método de pago requeridos' });
+    }
+
+    let method = String(payment_method || '').trim();
+    let reference = reference_number == null ? null : String(reference_number).trim();
+    if (Array.isArray(payments) && payments.length > 0) {
+      const entries = validatePaymentEntries(payments, paymentAmount);
+      if (!entries) {
+        return res.status(400).json({
+          success: false,
+          error: 'El detalle de pagos no coincide con el monto abonado'
+        });
+      }
+      method = [...new Set(entries.map(entry => entry.method || 'efectivo'))].join(', ');
+      reference = [...new Set(entries.map(entry => entry.reference_number).filter(Boolean))]
+        .join(', ') || reference;
+    }
+
+    const key = req.get('Idempotency-Key') ||
+      `receivable:${id}:${paymentAmount}:${method}:${reference || ''}`;
+    const result = await registerPayment({
+      schemaName: schema,
+      businessId: req.businessId || req.user?.businessId,
+      branchId: req.user?.branchId || req.branchId || null,
+      emissionPointId: req.user?.emissionPointId || req.emissionPointId || null,
+      userId: req.user?.userId || req.user?.id || null,
+      receivableId: Number(id),
+      amount: paymentAmount,
+      method,
+      reference,
+      idempotencyKey: key,
+      notes
+    });
+    await invalidateFinancialCaches(req.businessId);
+    emitRealtimeOperation({
+      businessId: req.businessId || req.user?.businessId,
+      branchId: req.user?.branchId || req.branchId || null,
+      emissionPointId: req.user?.emissionPointId || req.emissionPointId || null,
+      operation: 'payment',
+      action: 'created',
+      context: { receivableId: result.receivable?.receivableId }
+    });
+    return res.json({
+      success: true,
+      idempotent: result.idempotent,
+      message: 'Pago registrado exitosamente',
+      data: result.receivable
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(error.status || 500).json({
+      success: false,
+      error: error.message
+    });
+  }
+};
+
 // ─────────────────────────────────────────────────────────────
 // CUSTOMERS (para AccountingReceivablePage)
 // ─────────────────────────────────────────────────────────────
@@ -942,17 +1062,45 @@ export const listAccountingCustomers = async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { limit = 200 } = req.query;
+    const branchScope = await getRequestedBranchScope(req, schema);
+    const params = [];
+    let branchCustomerCondition = '';
+    if (branchScope) {
+      const receivableCondition = appendReceivableBranchCondition('r', branchScope, params);
+      const orderCondition = appendReceivableBranchCondition('o', branchScope, params);
+      const customerConditions = [];
+      if (receivableCondition) {
+        customerConditions.push(`EXISTS (
+          SELECT 1 FROM "${schema}".accounts_receivable r
+          WHERE r.customer_id = customers.id AND ${receivableCondition}
+        )`);
+      }
+      if (orderCondition) {
+        customerConditions.push(`EXISTS (
+          SELECT 1 FROM "${schema}".pos_orders o
+          WHERE o.customer_id = customers.id AND ${orderCondition}
+        )`);
+      }
+      if (customerConditions.length) {
+        branchCustomerCondition = `AND (${customerConditions.join(' OR ')})`;
+      }
+    }
+    params.push(parseInt(limit));
+    const limitIndex = params.length;
     const result = await query(`
-      SELECT id, name, email, phone, document_type, document_number, address, is_active
-      FROM "${schema}".customers
-      WHERE is_active = true
+      SELECT customers.id, customers.name, customers.email, customers.phone,
+             customers.document_type, customers.document_number, customers.address,
+             customers.is_active
+      FROM "${schema}".customers customers
+      WHERE customers.is_active = true
+        ${branchCustomerCondition}
       ORDER BY name
-      LIMIT $1
-    `, [parseInt(limit)]);
+      LIMIT $${limitIndex}
+    `, params);
     res.json({ success: true, data: result.rows });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 };
 

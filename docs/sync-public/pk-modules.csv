@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,modules,true,true,id
+production,modules,false,true,code
+development,modules,true,true,id
+development,modules,false,true,code

@@ -1,0 +1,45 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,business_registration_requests,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,business_registration_requests,slug,varchar,character varying,NO,,NO,,NEVER
+production,business_registration_requests,business_name,varchar,character varying,NO,,NO,,NEVER
+production,business_registration_requests,business_type_id,uuid,uuid,NO,,NO,,NEVER
+production,business_registration_requests,user_id,uuid,uuid,NO,,NO,,NEVER
+production,business_registration_requests,business_owner_id,uuid,uuid,NO,,NO,,NEVER
+production,business_registration_requests,owner_first_name,varchar,character varying,NO,,NO,,NEVER
+production,business_registration_requests,owner_last_name,varchar,character varying,YES,,NO,,NEVER
+production,business_registration_requests,owner_email,varchar,character varying,NO,,NO,,NEVER
+production,business_registration_requests,owner_document_type,varchar,character varying,YES,'cedula'::character varying,NO,,NEVER
+production,business_registration_requests,owner_document_number,varchar,character varying,NO,,NO,,NEVER
+production,business_registration_requests,owner_phone,varchar,character varying,YES,,NO,,NEVER
+production,business_registration_requests,status,varchar,character varying,YES,'pending'::character varying,NO,,NEVER
+production,business_registration_requests,rejection_reason,text,text,YES,,NO,,NEVER
+production,business_registration_requests,requested_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,business_registration_requests,reviewed_by,uuid,uuid,YES,,NO,,NEVER
+production,business_registration_requests,reviewed_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,business_registration_requests,provisioned_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,business_registration_requests,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,business_registration_requests,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,business_registration_requests,provisioned_business_id,uuid,uuid,YES,,NO,,NEVER
+production,business_registration_requests,schema_name,varchar,character varying,YES,,NO,,NEVER
+development,business_registration_requests,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,business_registration_requests,slug,varchar,character varying,NO,,NO,,NEVER
+development,business_registration_requests,business_name,varchar,character varying,NO,,NO,,NEVER
+development,business_registration_requests,business_type_id,uuid,uuid,NO,,NO,,NEVER
+development,business_registration_requests,user_id,uuid,uuid,NO,,NO,,NEVER
+development,business_registration_requests,business_owner_id,uuid,uuid,NO,,NO,,NEVER
+development,business_registration_requests,owner_first_name,varchar,character varying,NO,,NO,,NEVER
+development,business_registration_requests,owner_last_name,varchar,character varying,YES,,NO,,NEVER
+development,business_registration_requests,owner_email,varchar,character varying,NO,,NO,,NEVER
+development,business_registration_requests,owner_document_type,varchar,character varying,YES,'cedula'::character varying,NO,,NEVER
+development,business_registration_requests,owner_document_number,varchar,character varying,NO,,NO,,NEVER
+development,business_registration_requests,owner_phone,varchar,character varying,YES,,NO,,NEVER
+development,business_registration_requests,status,varchar,character varying,YES,'pending'::character varying,NO,,NEVER
+development,business_registration_requests,rejection_reason,text,text,YES,,NO,,NEVER
+development,business_registration_requests,requested_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,business_registration_requests,reviewed_by,uuid,uuid,YES,,NO,,NEVER
+development,business_registration_requests,provisioned_business_id,uuid,uuid,YES,,NO,,NEVER
+development,business_registration_requests,schema_name,varchar,character varying,YES,,NO,,NEVER
+development,business_registration_requests,reviewed_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,business_registration_requests,provisioned_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,business_registration_requests,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,business_registration_requests,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

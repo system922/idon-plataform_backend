@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,subscriptions,true,true,id
+production,subscriptions,false,true,business_id
+development,subscriptions,true,true,id
+development,subscriptions,false,true,business_id

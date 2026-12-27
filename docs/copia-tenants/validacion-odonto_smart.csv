@@ -1,0 +1,5 @@
+tenant,base_tables_production,base_tables_development,base_tables_match,critical_table,rows_production,rows_development,rows_match
+tenant_odonto_smart,39,39,true,pos_orders,0,0,true
+tenant_odonto_smart,39,39,true,products,0,0,true
+tenant_odonto_smart,39,39,true,customers,6,6,true
+tenant_odonto_smart,39,39,true,einvoices,28,28,true

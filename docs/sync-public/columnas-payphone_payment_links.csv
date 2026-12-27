@@ -1,0 +1,11 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,payphone_payment_links,client_transaction_id,varchar,character varying,NO,,NO,,NEVER
+production,payphone_payment_links,subscription_id,uuid,uuid,NO,,NO,,NEVER
+production,payphone_payment_links,amount,int4,integer,NO,,NO,,NEVER
+production,payphone_payment_links,payment_url,text,text,NO,,NO,,NEVER
+production,payphone_payment_links,created_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+development,payphone_payment_links,client_transaction_id,varchar,character varying,NO,,NO,,NEVER
+development,payphone_payment_links,subscription_id,uuid,uuid,NO,,NO,,NEVER
+development,payphone_payment_links,amount,int4,integer,NO,,NO,,NEVER
+development,payphone_payment_links,payment_url,text,text,NO,,NO,,NEVER
+development,payphone_payment_links,created_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER

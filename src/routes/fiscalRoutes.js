@@ -1,12 +1,45 @@
 import express from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { query } from '../config/database.js';
+import { deleteCache, getCache, setCache } from '../utils/cacheHelper.js';
+import { errorResponse } from '../utils/response.js';
 
 const router = express.Router();
+const FISCAL_CONFIG_CACHE_KEY = 'global:fiscal:config';
+const FISCAL_CONFIG_CACHE_TTL_SECONDS = 1800;
+
+const requireFiscalConfigRole = (req, res, next) => {
+  const user = req.user;
+  const isPlatformAdmin = user?.userType === 'admin_idon' && (
+    user?.roleCode === 'admin' ||
+    user?.roleCode === 'super_admin' ||
+    user?.role === 'super_admin'
+  );
+
+  if (!isPlatformAdmin) {
+    return res.status(403).json(errorResponse('Platform admin access required', 403));
+  }
+
+  next();
+};
 
 // ── GET /api/fiscal/config ────────────────────────────────────────────────
 router.get('/config', authMiddleware, async (req, res) => {
   try {
+    const cachedConfig = await getCache(FISCAL_CONFIG_CACHE_KEY);
+    if (cachedConfig !== null) {
+      if (cachedConfig.config === null) {
+        return res.json({
+          iva_rate: 15.00,
+          country_code: 'EC',
+          currency_code: 'USD',
+          currency_symbol: '$',
+          sri_environment: 'pruebas'
+        });
+      }
+      return res.json(cachedConfig.config);
+    }
+
     const { rows } = await query(`
       SELECT id, country_code, country_name, currency_code, currency_name, currency_symbol,
              iva_rate, iva_rate_reduced, iva_effective_from, iva_effective_until,
@@ -20,6 +53,11 @@ router.get('/config', authMiddleware, async (req, res) => {
     
     if (rows.length === 0) {
       // Si no hay configuración, devolver valores por defecto
+      await setCache(
+        FISCAL_CONFIG_CACHE_KEY,
+        { config: null },
+        FISCAL_CONFIG_CACHE_TTL_SECONDS
+      );
       return res.json({
         iva_rate: 15.00,
         country_code: 'EC',
@@ -29,6 +67,11 @@ router.get('/config', authMiddleware, async (req, res) => {
       });
     }
     
+    await setCache(
+      FISCAL_CONFIG_CACHE_KEY,
+      { config: rows[0] },
+      FISCAL_CONFIG_CACHE_TTL_SECONDS
+    );
     res.json(rows[0]);
   } catch (err) {
     console.error('Error al obtener configuración fiscal:', err);
@@ -37,7 +80,7 @@ router.get('/config', authMiddleware, async (req, res) => {
 });
 
 // ── PUT /api/fiscal/config ────────────────────────────────────────────────
-router.put('/config', authMiddleware, async (req, res) => {
+router.put('/config', authMiddleware, requireFiscalConfigRole, async (req, res) => {
   try {
     const {
       country_code,
@@ -106,9 +149,11 @@ router.put('/config', authMiddleware, async (req, res) => {
         RETURNING *
       `, [iva_rate, country_code, currency_code, currency_symbol]);
       
+      await deleteCache(FISCAL_CONFIG_CACHE_KEY);
       return res.json(insertRows[0]);
     }
 
+    await deleteCache(FISCAL_CONFIG_CACHE_KEY);
     res.json(rows[0]);
   } catch (err) {
     console.error('Error al actualizar configuración fiscal:', err);

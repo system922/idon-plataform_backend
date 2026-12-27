@@ -7,8 +7,71 @@ import { v4 as uuidv4 } from 'uuid';
 import { query } from '../config/database.js';
 import env from '../config/env.js';
 import logger from '../utils/logger.js';
+import { hashSecurityValue } from './securityEventService.js';
+import { ensureRefreshBranchContext } from '../utils/branchContext.js';
+import { quoteTenantSchema } from '../utils/tenantSchema.js';
+import { runInTransaction } from '../utils/transaction.js';
+import {
+  createInactiveUserError,
+  INACTIVE_USER_CODE,
+} from '../utils/authState.js';
 
 const SALT_ROUNDS = 10;
+export const NO_BRANCH_ASSIGNED_CODE = 'NO_BRANCH_ASSIGNED';
+export const NO_BRANCH_ASSIGNED_MESSAGE =
+  'Sin sucursal asignada. Contacta con el administrador.';
+export const INVALID_REFRESH_TOKEN_CODE = 'INVALID_REFRESH_TOKEN';
+export const REVOKED_REFRESH_TOKEN_CODE = 'REFRESH_TOKEN_REVOKED';
+
+const createNoBranchAssignedError = () => {
+  const error = new Error(NO_BRANCH_ASSIGNED_MESSAGE);
+  error.statusCode = 403;
+  error.code = NO_BRANCH_ASSIGNED_CODE;
+  return error;
+};
+
+const findActiveAssignedBranch = async (schemaName, userId) => {
+  const tenantSchema = quoteTenantSchema(schemaName);
+  if (!tenantSchema) {
+    throw new Error('Invalid tenant schema');
+  }
+
+  const { rows } = await query(
+    `SELECT b.id
+     FROM ${tenantSchema}.user_branch_assignments uba
+     JOIN ${tenantSchema}.branches b ON b.id = uba.branch_id
+     WHERE uba.user_id = $1
+       AND b.active = TRUE
+     ORDER BY b.id
+     LIMIT 1`,
+    [userId]
+  );
+  return rows[0]?.id ?? null;
+};
+
+const findActiveAssignedBranches = async (schemaName, userId) => {
+  const tenantSchema = quoteTenantSchema(schemaName);
+  if (!tenantSchema) {
+    throw new Error('Invalid tenant schema');
+  }
+
+  const { rows } = await query(
+    `SELECT b.id
+     FROM ${tenantSchema}.user_branch_assignments uba
+     JOIN ${tenantSchema}.branches b ON b.id = uba.branch_id
+     WHERE uba.user_id = $1
+       AND b.active = TRUE
+     ORDER BY b.id`,
+    [userId]
+  );
+  return rows;
+};
+
+export const assertActiveBranchAssignment = async (schemaName, userId) => {
+  const branchId = await findActiveAssignedBranch(schemaName, userId);
+  if (branchId === null) throw createNoBranchAssignedError();
+  return branchId;
+};
 
 // ════════════════════════════════════════════════════════════════
 // RECUPERACIÓN DE CONTRASEÑA
@@ -585,15 +648,39 @@ export const checkBusinessStatus = async (businessId) => {
 // Login - COMPLETO CON VERIFICACIÓN DE MÚLTIPLES NEGOCIOS
 // ----------------------
 export const login = async (email, password) => {
-  logger.info(`[LOGIN] Intentando login para: ${email}`);
+  logger.info(`[LOGIN] Intentando login para identidad ${hashSecurityValue(email)}`);
   
-  // 1. Admin
-  const adminResult = await query(
-    `SELECT id, email, password_hash, first_name, last_name, role, is_active
-     FROM public.admin_users
-     WHERE email = $1`,
-    [email]
-  );
+  // 1. Admin y usuario público son búsquedas independientes.
+  const [adminResult, userResult] = await Promise.all([
+    query(
+      `SELECT id, email, password_hash, first_name, last_name, role, is_active
+       FROM public.admin_users
+       WHERE email = $1
+       LIMIT 1`,
+      [email]
+    ),
+    query(
+      `SELECT u.id, u.email, u.password_hash, u.first_name, u.last_name, u.is_active,
+              (
+                EXISTS (
+                  SELECT 1
+                  FROM public.business_owners bo
+                  WHERE bo.user_id = u.id OR bo.email = u.email
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM public.business_users bu
+                  WHERE bu.user_id = u.id
+                    AND bu.is_owner = TRUE
+                    AND bu.is_active = TRUE
+                )
+              ) AS is_owner
+       FROM public.users u
+       WHERE u.email = $1
+       LIMIT 1`,
+      [email]
+    ),
+  ]);
   if (adminResult.rows.length > 0) {
     const admin = adminResult.rows[0];
     logger.info('[LOGIN] Usuario admin encontrado');
@@ -622,7 +709,7 @@ export const login = async (email, password) => {
         lastName: admin.last_name,
         userType: 'admin_idon',
         role: admin.role,
-        roleCode: 'admin',
+        roleCode: admin.role || 'admin',
       },
       env.jwt.secret,
       { expiresIn: env.jwt.expiresIn }
@@ -630,7 +717,7 @@ export const login = async (email, password) => {
 
     logger.info('[LOGIN] Login exitoso como admin.');
 
-    const refreshToken = await generateRefreshToken(admin.id, 'public');
+    const refreshToken = await generateRefreshToken(admin.id, 'admin_idon');
 
     return {
       token,
@@ -649,16 +736,11 @@ export const login = async (email, password) => {
     };
   }
 
-  // 2. User en public.users
-  const userResult = await query(
-    `SELECT id, email, password_hash, first_name, last_name, is_active
-     FROM public.users
-     WHERE email = $1`,
-    [email]
-  );
+  const publicUser = userResult.rows[0] || null;
+  let isBusinessOwner = publicUser?.is_owner === true;
 
-  if (userResult.rows.length > 0) {
-    const user = userResult.rows[0];
+  if (publicUser && isBusinessOwner) {
+    const user = publicUser;
     if (!user.is_active) {
       logger.warn('[LOGIN] Usuario inactivo en public.users');
       throw new Error('User is inactive');
@@ -670,26 +752,27 @@ export const login = async (email, password) => {
     }
     await query('UPDATE public.users SET last_login_at = NOW() WHERE id = $1', [user.id]);
 
-    const ownerCheck = await query(
-      `SELECT id FROM public.business_owners WHERE user_id = $1 LIMIT 1`,
-      [user.id]
-    );
-    const isBusinessOwner = ownerCheck.rows.length > 0;
-
     const bizResult = await query(
       `SELECT DISTINCT ON (b.id)
               b.id, b.slug, b.name, b.schema_name, b.is_active, b.is_verified,
               bt.name AS business_type, bt.code AS business_type_code,
-              bu.is_owner, r.code AS role_code,
+              bu.is_owner, r.code AS role_code, r.name AS role_name,
               COALESCE(s.status, 'no_subscription') as subscription_status,
               s.suspended_at, s.next_billing_at, s.activated_at,
-              s.id as subscription_id
+              s.id as subscription_id,
+              (SELECT COUNT(*)
+                 FROM public.billing_history bh
+                WHERE bh.subscription_id = s.id
+                  AND bh.status = 'pending'
+                  AND bh.billing_date <= NOW()) AS pending_payments_count
        FROM public.business_users bu
        JOIN public.businesses b ON bu.business_id = b.id
        LEFT JOIN public.business_types bt ON b.business_type_id = bt.id
        LEFT JOIN public.roles r ON bu.role_id = r.id
        LEFT JOIN public.subscriptions s ON b.id = s.business_id
-       WHERE bu.user_id = $1 AND bu.is_active = TRUE
+       WHERE bu.user_id = $1
+         AND bu.is_active = TRUE
+         AND bu.is_owner = TRUE
        ORDER BY b.id, s.created_at DESC`,
       [user.id]
     );
@@ -698,8 +781,30 @@ export const login = async (email, password) => {
     const userType = isBusinessOwner ? 'owner' : (allBusinesses.length > 0 ? 'employee' : 'business_user');
     logger.info(`[LOGIN] Usuario encontrado en public.users — userType: ${userType}, negocios: ${allBusinesses.length}`);
 
-    const businessIds = allBusinesses.map(b => b.id);
-    const businessStatuses = await checkMultipleBusinessStatus(businessIds);
+    const businessStatuses = allBusinesses.map(business => {
+      const pendingPaymentsCount = parseInt(business.pending_payments_count || '0', 10);
+      const subscriptionStatus = business.subscription_status || 'no_subscription';
+      let status = 'active';
+      if (
+        business.is_active === false ||
+        subscriptionStatus === 'suspended' ||
+        subscriptionStatus === 'inactive'
+      ) {
+        status = 'suspended';
+      } else if (pendingPaymentsCount > 0) {
+        status = 'payment_pending';
+      } else if (subscriptionStatus === 'pending_activation' && !business.is_verified) {
+        status = 'pending';
+      }
+      return {
+        id: business.id,
+        status,
+        subscriptionStatus,
+        hasPendingPayment: pendingPaymentsCount > 0,
+        pendingPaymentsCount,
+        suspendedAt: business.suspended_at || null,
+      };
+    });
 
     const activeBusinesses = [];
     const suspendedBusinesses = [];
@@ -735,17 +840,24 @@ export const login = async (email, password) => {
       // ✅ Si tiene exactamente 1 negocio activo
       if (activeBusinesses.length === 1) {
         const biz = activeBusinesses[0];
+        const isOwnerOfBusiness = biz.is_owner === true;
+        const businessUserType = isOwnerOfBusiness ? 'owner' : 'employee';
+        const businessRoleCode = isOwnerOfBusiness
+          ? 'owner'
+          : (biz.role_code || 'employee');
         const token = jwt.sign(
           {
             userId: user.id,
             email: user.email,
             firstName: user.first_name,
             lastName: user.last_name,
-            userType,
+            userType: businessUserType,
+            role: isOwnerOfBusiness ? 'owner' : businessRoleCode,
+            roleCode: businessRoleCode,
+            isOwner: isOwnerOfBusiness,
             businessId: biz.id,
             businessSlug: biz.slug,
             schemaName: biz.schema_name,
-            roleCode: biz.role_code || (isBusinessOwner ? 'owner' : 'employee'),
             businessStatus: biz.businessStatus || 'active',
             subscriptionStatus: biz.subscriptionStatus || 'active'
           },
@@ -753,7 +865,14 @@ export const login = async (email, password) => {
           { expiresIn: env.jwt.expiresIn }
         );
 
-        const refreshToken = await generateRefreshToken(user.id, 'public');
+        const refreshToken = await generateRefreshToken(
+          user.id,
+          'public',
+          null,
+          null,
+          null,
+          biz.id
+        );
 
         // ✅ Mapear negocios para la respuesta
         const mappedBusinesses = activeBusinesses.map(b => ({
@@ -764,7 +883,7 @@ export const login = async (email, password) => {
           business_type: b.business_type || 'Negocio',
           business_type_code: b.business_type_code,
           is_owner: b.is_owner,
-          role_code: b.role_code || (isBusinessOwner ? 'owner' : 'employee'),
+          role_code: b.is_owner === true ? 'owner' : (b.role_code || 'employee'),
           subscription_status: b.subscription_status || 'active',
           businessStatus: b.businessStatus || 'active'
         }));
@@ -772,17 +891,19 @@ export const login = async (email, password) => {
         return {
           token,
           refreshToken,
-          type: userType,
+          type: businessUserType,
           user: {
             id: user.id,
             email: user.email,
             firstName: user.first_name,
             lastName: user.last_name,
-            userType,
+            userType: businessUserType,
+            role: isOwnerOfBusiness ? 'owner' : businessRoleCode,
+            roleCode: businessRoleCode,
+            isOwner: isOwnerOfBusiness,
             businessId: biz.id,
             businessSlug: biz.slug,
             schemaName: biz.schema_name,
-            roleCode: biz.role_code || (isBusinessOwner ? 'owner' : 'employee'),
             businessStatus: biz.businessStatus || 'active',
             subscriptionStatus: biz.subscriptionStatus || 'active',
             requiresBusinessSelection: false,
@@ -803,6 +924,8 @@ export const login = async (email, password) => {
           firstName: user.first_name,
           lastName: user.last_name,
           userType,
+          ...(isBusinessOwner && { businessStatus: 'active' }),
+          ...(isBusinessOwner && { role: 'owner', isOwner: true }),
         },
         env.jwt.secret,
         { expiresIn: env.jwt.expiresIn }
@@ -819,7 +942,7 @@ export const login = async (email, password) => {
         business_type: b.business_type || 'Negocio',
         business_type_code: b.business_type_code,
         is_owner: b.is_owner,
-        role_code: b.role_code || (isBusinessOwner ? 'owner' : 'employee'),
+        role_code: b.is_owner === true ? 'owner' : (b.role_code || 'employee'),
         subscription_status: b.subscription_status || 'active',
         businessStatus: b.businessStatus || 'active'
       }));
@@ -837,6 +960,8 @@ export const login = async (email, password) => {
           firstName: user.first_name,
           lastName: user.last_name,
           userType,
+          ...(isBusinessOwner && { role: 'owner', isOwner: true }),
+          ...(isBusinessOwner && { businessStatus: 'active' }),
           requiresBusinessSelection: true, // ✅ IMPORTANTE
         },
         businesses: mappedBusinesses, // ✅ LISTA COMPLETA DE NEGOCIOS
@@ -885,7 +1010,14 @@ export const login = async (email, password) => {
 
         logger.info(`[LOGIN] Login exitoso pero negocio suspendido: ${biz.name}`);
 
-        const refreshToken = await generateRefreshToken(user.id, 'public');
+        const refreshToken = await generateRefreshToken(
+          user.id,
+          'public',
+          null,
+          null,
+          null,
+          biz.id
+        );
 
         return {
           token,
@@ -932,7 +1064,14 @@ export const login = async (email, password) => {
           { expiresIn: env.jwt.expiresIn }
         );
 
-        const refreshToken = await generateRefreshToken(user.id, 'public');
+        const refreshToken = await generateRefreshToken(
+          user.id,
+          'public',
+          null,
+          null,
+          null,
+          biz.id
+        );
 
         return {
           token,
@@ -979,7 +1118,14 @@ export const login = async (email, password) => {
           { expiresIn: env.jwt.expiresIn }
         );
 
-        const refreshToken = await generateRefreshToken(user.id, 'public');
+        const refreshToken = await generateRefreshToken(
+          user.id,
+          'public',
+          null,
+          null,
+          null,
+          biz.id
+        );
 
         return {
           token,
@@ -1010,6 +1156,42 @@ export const login = async (email, password) => {
     }
 
     // Caso 3: No tiene ningún negocio
+    if (isBusinessOwner) {
+      const token = jwt.sign(
+        {
+          userId: user.id,
+          email: user.email,
+          firstName: user.first_name,
+          lastName: user.last_name,
+          userType: 'owner',
+          role: 'owner',
+          roleCode: 'owner',
+          isOwner: true,
+        },
+        env.jwt.secret,
+        { expiresIn: env.jwt.expiresIn }
+      );
+      const refreshToken = await generateRefreshToken(user.id, 'public');
+      return {
+        token,
+        refreshToken,
+        type: 'owner',
+        user: {
+          id: user.id,
+          email: user.email,
+          firstName: user.first_name,
+          lastName: user.last_name,
+          userType: 'owner',
+          role: 'owner',
+          roleCode: 'owner',
+          isOwner: true,
+          requiresBusinessSelection: true
+        },
+        businesses: [],
+        requiresBusinessSelection: true
+      };
+    }
+
     const token = jwt.sign(
       {
         userId: user.id,
@@ -1042,161 +1224,245 @@ export const login = async (email, password) => {
     };
   }
 
-  // 3. SCHEMA TENANT EMPLOYEE
-  logger.info('[LOGIN] No encontrado en public.users — buscando en schemas de negocios...');
-  const activeBusinessesQuery = await query(
+  // 3. Empleado operativo: autenticar con tenant.users, no con public.users.
+  logger.info('[LOGIN] No es owner — buscando usuario tenant en negocios disponibles...');
+  const tenantBusinessesQuery = await query(
     `SELECT b.id, b.slug, b.name, b.schema_name, b.is_active,
             COALESCE(s.status, 'no_subscription') as subscription_status,
-            s.suspended_at
+            s.suspended_at,
+            bu.is_active AS membership_is_active
      FROM public.businesses b
-     LEFT JOIN public.subscriptions s ON b.id = s.business_id
+     LEFT JOIN public.business_users bu
+       ON bu.business_id = b.id
+      AND bu.user_id = $1
+     LEFT JOIN LATERAL (
+       SELECT status, suspended_at
+       FROM public.subscriptions
+       WHERE business_id = b.id
+       ORDER BY created_at DESC
+       LIMIT 1
+     ) s ON TRUE
      WHERE b.is_active = TRUE
-     ORDER BY b.name`
+        OR (b.is_active = FALSE AND b.is_verified = TRUE)
+     ORDER BY (bu.user_id IS NULL), b.name`,
+    [publicUser?.id || null]
   );
 
-  for (const biz of activeBusinessesQuery.rows) {
-    try {
-      if (biz.subscription_status === 'suspended' || 
-          biz.subscription_status === 'inactive') {
-        logger.warn(`[LOGIN] Business ${biz.name} is ${biz.subscription_status}, skipping`);
-        continue;
-      }
-
-      const schemaUserResult = await query(
-        `SELECT id, email, password_hash, first_name, last_name, is_active, role_id
-         FROM "${biz.schema_name}".users
-         WHERE email = $1
-         LIMIT 1`,
-        [email]
-      );
-
-      if (schemaUserResult.rows.length === 0) continue;
-      const schemaUser = schemaUserResult.rows[0];
-
-      if (!schemaUser.is_active) {
-        throw new Error('User is inactive');
-      }
-
-      const passwordMatch = await bcrypt.compare(password, schemaUser.password_hash);
-      if (!passwordMatch) {
-        throw new Error('Invalid credentials');
-      }
-
-      const subIdResult = await query(
-        `SELECT id FROM public.subscriptions WHERE business_id = $1 ORDER BY created_at DESC LIMIT 1`,
-        [biz.id]
-      );
-
-      let hasPendingPayment = false;
-      if (subIdResult.rows.length > 0) {
-        const paymentResult = await query(
-          `SELECT COUNT(*) as pending_count
-           FROM public.billing_history bh
-           WHERE bh.subscription_id = $1
-             AND bh.status = 'pending'
-             AND bh.billing_date <= NOW()`,
-          [subIdResult.rows[0].id]
-        );
-        hasPendingPayment = parseInt(paymentResult.rows[0].pending_count) > 0;
-      }
-
-      if (hasPendingPayment) {
-        const error = new Error(`El negocio "${biz.name}" tiene pagos pendientes. Por favor realiza el pago.`);
-        error.statusCode = 403;
-        throw error;
-      }
-
-      let roleCode = 'employee';
-      let roleName = '';
-      let permissions = [];
+  const tenantCandidates = await Promise.all(
+    tenantBusinessesQuery.rows.map(async biz => {
       try {
+        const isSuspendedBusiness = biz.subscription_status === 'suspended';
+        const isBusinessInactive = biz.is_active !== true ||
+          biz.subscription_status === 'inactive';
+        const isBusinessUnavailable = isSuspendedBusiness || isBusinessInactive;
+
+        const tenantSchema = quoteTenantSchema(biz.schema_name);
+        if (!tenantSchema) {
+          logger.warn(`[LOGIN] Schema inválido para negocio ${biz.id}`);
+          return { kind: 'skip' };
+        }
+
+        const schemaUserResult = await query(
+          `SELECT id, email, password_hash, first_name, last_name, is_active, role_id
+           FROM ${tenantSchema}.users
+           WHERE email = $1
+           LIMIT 1`,
+          [email]
+        );
+        if (schemaUserResult.rows.length === 0) return { kind: 'skip' };
+
+        const schemaUser = schemaUserResult.rows[0];
+        if (!schemaUser.is_active) return { kind: 'inactive' };
+        if (!await bcrypt.compare(password, schemaUser.password_hash)) {
+          return { kind: 'skip' };
+        }
+        if (biz.membership_is_active === false) return { kind: 'inactive' };
+
+        if (!isBusinessUnavailable) {
+          const subIdResult = await query(
+            `SELECT id FROM public.subscriptions WHERE business_id = $1 ORDER BY created_at DESC LIMIT 1`,
+            [biz.id]
+          );
+          if (subIdResult.rows.length > 0) {
+            const paymentResult = await query(
+              `SELECT COUNT(*) as pending_count
+               FROM public.billing_history bh
+               WHERE bh.subscription_id = $1
+                 AND bh.status = 'pending'
+                 AND bh.billing_date <= NOW()`,
+              [subIdResult.rows[0].id]
+            );
+            if (parseInt(paymentResult.rows[0].pending_count) > 0) {
+              const error = new Error(`El negocio "${biz.name}" tiene pagos pendientes. Por favor realiza el pago.`);
+              error.statusCode = 403;
+              throw error;
+            }
+          }
+        }
+
+        let roleCode = 'employee';
+        let roleName = '';
+        let permissions = [];
         const roleResult = await query(
           `SELECT r.name AS role_name, r.permissions
-           FROM "${biz.schema_name}".roles r
+           FROM ${tenantSchema}.roles r
            WHERE r.id = $1
            LIMIT 1`,
           [schemaUser.role_id]
         );
         if (roleResult.rows.length > 0) {
-          roleCode = roleResult.rows[0].role_name || 'employee';
           roleName = roleResult.rows[0].role_name || '';
+          roleCode = roleName.toLowerCase() || 'employee';
           permissions = roleResult.rows[0].permissions || [];
         }
-      } catch (e) {
-        logger.warn(`[LOGIN] No se pudo consultar el rol en schema ${biz.schema_name}: ${e.message}`);
+        if (roleCode.trim() === 'owner') {
+          logger.warn(`[LOGIN] Se rechazó el rol owner almacenado en ${biz.schema_name}.roles`);
+          return { kind: 'skip' };
+        }
+
+        const assignedBranches = await findActiveAssignedBranches(
+          biz.schema_name,
+          schemaUser.id
+        );
+        if (assignedBranches.length === 0) throw createNoBranchAssignedError();
+        if (isBusinessUnavailable) {
+          const error = new Error(
+            isSuspendedBusiness
+              ? `El negocio "${biz.name}" se encuentra suspendido. Para recuperar el acceso, comunícate con IDON Control.`
+              : `El negocio "${biz.name}" se encuentra inactivo. Comunícate con IDON Control para más información.`
+          );
+          error.statusCode = 403;
+          error.code = isSuspendedBusiness ? 'BUSINESS_SUSPENDED' : 'BUSINESS_INACTIVE';
+          throw error;
+        }
+
+        const branchId = assignedBranches.length === 1
+          ? assignedBranches[0].id
+          : null;
+        const token = jwt.sign(
+          {
+            userId: schemaUser.id,
+            email: schemaUser.email,
+            firstName: schemaUser.first_name,
+            lastName: schemaUser.last_name,
+            userType: 'schema_employee',
+            businessId: biz.id,
+            businessSlug: biz.slug,
+            schemaName: biz.schema_name,
+            roleCode,
+            branchId,
+            isOwner: false,
+            businessStatus: 'active',
+            subscriptionStatus: biz.subscription_status || 'active'
+          },
+          env.jwt.secret,
+          { expiresIn: env.jwt.expiresIn }
+        );
+        logger.info(`[LOGIN] Login exitoso como empleado del schema ${biz.schema_name}`);
+        const refreshToken = await generateRefreshToken(schemaUser.id, 'schema', biz.schema_name);
+        const mappedBusinesses = [{
+          id: biz.id,
+          name: biz.name,
+          slug: biz.slug,
+          schema_name: biz.schema_name,
+          business_type: biz.business_type || 'Negocio',
+          business_type_code: biz.business_type_code,
+          is_owner: false,
+          role_code: roleCode,
+          branchId,
+          subscription_status: biz.subscription_status || 'active',
+          businessStatus: 'active'
+        }];
+        return {
+          kind: 'success',
+          result: {
+            token,
+            refreshToken,
+            type: 'schema_employee',
+            user: {
+              id: schemaUser.id,
+              email: schemaUser.email,
+              firstName: schemaUser.first_name,
+              lastName: schemaUser.last_name,
+              userType: 'schema_employee',
+              businessId: biz.id,
+              businessSlug: biz.slug,
+              schemaName: biz.schema_name,
+              roleCode,
+              branchId,
+              isOwner: false,
+              roleName,
+              permissions,
+              businessStatus: 'active',
+              subscriptionStatus: biz.subscription_status || 'active',
+              requiresBusinessSelection: false,
+            },
+            businesses: mappedBusinesses,
+            requiresBusinessSelection: false,
+          },
+        };
+      } catch (err) {
+        if (err.statusCode === 403) throw err;
+        logger.debug(`[LOGIN] Schema ${biz.schema_name} error: ${err.message}`);
+        return { kind: 'skip' };
+      }
+    })
+  );
+  const tenantSuccess = tenantCandidates.find(candidate => candidate.kind === 'success');
+  if (tenantSuccess) return tenantSuccess.result;
+  const inactiveTenantAccountFound = tenantCandidates.some(candidate => candidate.kind === 'inactive');
+
+  if (inactiveTenantAccountFound) {
+    const error = new Error('User is inactive');
+    error.code = 'BUSINESS_USER_INACTIVE';
+    throw error;
+  }
+  if (publicUser?.is_active) {
+    const publicPasswordMatches = await bcrypt.compare(password, publicUser.password_hash);
+    if (publicPasswordMatches) {
+      const inactiveMembership = await query(
+        `SELECT 1
+         FROM public.business_users
+         WHERE user_id = $1
+           AND is_active = FALSE
+         LIMIT 1`,
+        [publicUser.id]
+      );
+      if (inactiveMembership.rows.length > 0) {
+        const error = new Error('User is inactive');
+        error.code = 'BUSINESS_USER_INACTIVE';
+        throw error;
       }
 
-      const token = jwt.sign(
-        {
-          userId: schemaUser.id,
-          email: schemaUser.email,
-          firstName: schemaUser.first_name,
-          lastName: schemaUser.last_name,
-          userType: 'schema_employee',
-          businessId: biz.id,
-          businessSlug: biz.slug,
-          schemaName: biz.schema_name,
-          roleCode,
-          businessStatus: 'active',
-          subscriptionStatus: biz.subscription_status || 'active'
-        },
-        env.jwt.secret,
-        { expiresIn: env.jwt.expiresIn }
-      );
-
-      logger.info(`[LOGIN] Login exitoso como empleado del schema ${biz.schema_name}`);
-
-      const refreshToken = await generateRefreshToken(
-        schemaUser.id, 
-        'schema', 
-        biz.schema_name
-      );
-
-      // ✅ Mapear negocios para la respuesta
-      const mappedBusinesses = [{
-        id: biz.id,
-        name: biz.name,
-        slug: biz.slug,
-        schema_name: biz.schema_name,
-        business_type: biz.business_type || 'Negocio',
-        business_type_code: biz.business_type_code,
-        is_owner: false,
-        role_code: roleCode,
-        subscription_status: biz.subscription_status || 'active',
-        businessStatus: 'active'
-      }];
-
+      const token = jwt.sign({
+        userId: publicUser.id,
+        email: publicUser.email,
+        firstName: publicUser.first_name,
+        lastName: publicUser.last_name,
+        userType: 'business_user'
+      }, env.jwt.secret, { expiresIn: env.jwt.expiresIn });
+      const refreshToken = await generateRefreshToken(publicUser.id, 'public');
       return {
         token,
-        refreshToken, 
-        type: 'schema_employee',
+        refreshToken,
+        type: 'business_user',
         user: {
-          id: schemaUser.id,
-          email: schemaUser.email,
-          firstName: schemaUser.first_name,
-          lastName: schemaUser.last_name,
-          userType: 'schema_employee',
-          businessId: biz.id,
-          businessSlug: biz.slug,
-          schemaName: biz.schema_name,
-          roleCode,
-          roleName,
-          permissions,
-          businessStatus: 'active',
-          subscriptionStatus: biz.subscription_status || 'active',
-          requiresBusinessSelection: false,
+          id: publicUser.id,
+          email: publicUser.email,
+          firstName: publicUser.first_name,
+          lastName: publicUser.last_name,
+          userType: 'business_user',
+          requiresBusinessSelection: false
         },
-        businesses: mappedBusinesses,
-        requiresBusinessSelection: false,
+        businesses: [],
+        requiresBusinessSelection: false
       };
-    } catch (err) {
-      if (err.message === 'Invalid credentials' || err.message === 'User is inactive') throw err;
-      if (err.statusCode === 403) throw err;
-      logger.debug(`[LOGIN] Schema ${biz.schema_name} error: ${err.message}`);
     }
+    throw new Error('Invalid credentials');
   }
 
   logger.warn('[LOGIN] Usuario no encontrado en ninguna fuente');
+  if (inactiveTenantAccountFound) throw new Error('User is inactive');
   throw new Error('Usuario no registrado');
 };
 
@@ -1248,17 +1514,28 @@ export const selectBusiness = async (userId, businessId) => {
     throw error;
   }
 
+  const isBusinessOwner = row.is_owner === true;
+  if (!isBusinessOwner) {
+    await assertActiveBranchAssignment(row.schema_name, userId);
+  }
+  const userType = isBusinessOwner ? 'owner' : 'employee';
+  const roleCode = row.role_code || (isBusinessOwner ? 'owner' : 'employee');
+  const roleName = row.role_name || roleCode;
+
   const token = jwt.sign(
     {
       userId,
       email: row.email,
       firstName: row.first_name,
       lastName: row.last_name,
-      userType: 'owner',
+      userType,
+      role: isBusinessOwner ? 'owner' : roleCode,
       businessId: row.id,
       businessSlug: row.slug,
       schemaName: row.schema_name,
-      roleCode: row.role_code || 'owner',
+      roleCode,
+      roleName,
+      isOwner: isBusinessOwner,
       businessStatus: 'active',
       subscriptionStatus: row.subscription_status || 'active'
     },
@@ -1266,22 +1543,32 @@ export const selectBusiness = async (userId, businessId) => {
     { expiresIn: env.jwt.expiresIn }
   );
 
-  const refreshToken = await generateRefreshToken(userId, 'public');
+  const refreshToken = await generateRefreshToken(
+    userId,
+    'public',
+    null,
+    null,
+    null,
+    row.id
+  );
 
   return {
     token,
     refreshToken, 
-    type: 'owner',
+    type: userType,
     user: {
       id:           userId,
       email:        row.email,
       firstName:    row.first_name,
       lastName:     row.last_name,
-      userType:     'owner',
+      userType,
+      role: isBusinessOwner ? 'owner' : roleCode,
       businessId:   row.id,
       businessSlug: row.slug,
       schemaName:   row.schema_name,
-      roleCode:     row.role_code || 'owner',
+      roleCode,
+      roleName,
+      isOwner:      isBusinessOwner,
       businessStatus: 'active',
       requiresBusinessSelection: false,
     },
@@ -1414,84 +1701,303 @@ export const registerBusiness = async (data) => {
 // ========== FUNCIONES DE REFRESH TOKEN ==========================
 // ================================================================
 
-export const generateRefreshToken = async (userId, userSource, schemaName = null) => {
-  try {
-    const refreshToken = jwt.sign(
-      { 
-        userId, 
-        userSource,
-        schemaName,
-        type: 'refresh' 
-      },
-      env.jwt.secret,
-      { expiresIn: '7d' }
-    );
+const REFRESH_ROTATION_GRACE_MS = 60 * 1000;
+const refreshAccessEncryptionKey = crypto.createHash('sha256')
+  .update(`${env.jwt.secret}:refresh-family-access-token`)
+  .digest();
 
-    await query(
-      `INSERT INTO public.refresh_tokens 
-       (user_id, user_source, schema_name, token, expires_at)
-       VALUES ($1, $2, $3, $4, NOW() + INTERVAL '7 days')
-       ON CONFLICT (user_id, user_source) 
-       DO UPDATE SET 
-         token = $4, 
-         expires_at = NOW() + INTERVAL '7 days', 
-         revoked = FALSE, 
-         revoked_at = NULL`,
-      [userId, userSource, schemaName, refreshToken]
+const createRefreshTokenError = (
+  message = 'Refresh token inválido',
+  code = INVALID_REFRESH_TOKEN_CODE
+) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
+const hashRefreshToken = refreshToken => crypto
+  .createHmac('sha256', env.jwt.secret)
+  .update(refreshToken)
+  .digest('hex');
+
+const encryptCurrentAccessToken = token => {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(
+    'aes-256-gcm',
+    refreshAccessEncryptionKey,
+    iv
+  );
+  const encrypted = Buffer.concat([
+    cipher.update(token, 'utf8'),
+    cipher.final(),
+  ]);
+
+  return [
+    iv.toString('base64'),
+    cipher.getAuthTag().toString('base64'),
+    encrypted.toString('base64'),
+  ].join('.');
+};
+
+const decryptCurrentAccessToken = value => {
+  const [ivValue, authTagValue, encryptedValue] = value.split('.');
+  if (!ivValue || !authTagValue || !encryptedValue) {
+    throw new Error('Stored refresh-family access token is malformed');
+  }
+
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    refreshAccessEncryptionKey,
+    Buffer.from(ivValue, 'base64')
+  );
+  decipher.setAuthTag(Buffer.from(authTagValue, 'base64'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(encryptedValue, 'base64')),
+    decipher.final(),
+  ]).toString('utf8');
+};
+
+const signRefreshToken = (
+  userId,
+  userSource,
+  schemaName,
+  branchId,
+  emissionPointId,
+  businessId
+) => jwt.sign(
+  {
+    userId,
+    userSource,
+    schemaName,
+    branchId,
+    emissionPointId,
+    businessId,
+    type: 'refresh',
+    jti: uuidv4(),
+  },
+  env.jwt.secret,
+  { expiresIn: '7d' }
+);
+
+const logRevokedRefreshToken = (reason, familyId) => {
+  if (reason === 'logout') {
+    logger.info(`Refresh token revocado por logout (familia ${familyId})`);
+  } else if (reason === 'reuse') {
+    logger.warn(`Refresh token revocado por reuso (familia ${familyId})`);
+  } else {
+    logger.info(
+      `Refresh token revocado (${reason || 'motivo no especificado'}, familia ${familyId})`
     );
+  }
+};
+
+const revokeRefreshFamily = async (familyId, reason) => {
+  const { rows } = await query(
+    `UPDATE public.refresh_token_families
+     SET revoked = TRUE,
+         revoked_at = NOW(),
+         revocation_reason = $2
+     WHERE family_id = $1
+       AND revoked = FALSE
+     RETURNING user_id, user_source, current_refresh_token`,
+    [familyId, reason]
+  );
+  const family = rows[0];
+  if (!family) return false;
+
+  await query(
+    `UPDATE public.refresh_tokens
+     SET revoked = TRUE, revoked_at = NOW()
+     WHERE user_id = $1
+       AND user_source = $2
+       AND token = $3`,
+    [family.user_id, family.user_source, family.current_refresh_token]
+  );
+  return true;
+};
+
+export const generateRefreshToken = async (
+  userId,
+  userSource,
+  schemaName = null,
+  branchId = null,
+  emissionPointId = null,
+  businessId = null
+) => {
+  try {
+    const refreshToken = signRefreshToken(
+      userId,
+      userSource,
+      schemaName,
+      branchId,
+      emissionPointId,
+      businessId
+    );
+    const familyId = uuidv4();
+
+    await runInTransaction(async client => {
+      await client.query(
+        `UPDATE public.refresh_token_families
+         SET revoked = TRUE,
+             revoked_at = NOW(),
+             revocation_reason = 'replaced'
+         WHERE user_id = $1
+           AND user_source = $2
+           AND revoked = FALSE`,
+        [userId, userSource]
+      );
+      await client.query(
+        `INSERT INTO public.refresh_token_families
+           (family_id, user_id, user_source, schema_name,
+            current_refresh_token, expires_at)
+         VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '7 days')`,
+        [familyId, userId, userSource, schemaName, refreshToken]
+      );
+      await client.query(
+        `INSERT INTO public.refresh_tokens
+           (user_id, user_source, schema_name, token, expires_at)
+         VALUES ($1, $2, $3, $4, NOW() + INTERVAL '7 days')
+         ON CONFLICT (user_id, user_source)
+         DO UPDATE SET
+           token = EXCLUDED.token,
+           expires_at = EXCLUDED.expires_at,
+           revoked = FALSE,
+           revoked_at = NULL`,
+        [userId, userSource, schemaName, refreshToken]
+      );
+    });
 
     return refreshToken;
   } catch (error) {
     logger.error('Error generating refresh token:', error);
-    throw new Error('Error generating refresh token');
+    throw error;
   }
 };
 
 export const verifyRefreshToken = async (refreshToken) => {
-  try {
-    const result = await query(
-      `SELECT user_id, user_source, schema_name, expires_at, revoked
-       FROM public.refresh_tokens 
-       WHERE token = $1`,
-      [refreshToken]
-    );
+  const currentResult = await query(
+    `SELECT family_id, user_id, user_source, schema_name,
+            current_refresh_token, current_access_token, expires_at,
+            revoked, revocation_reason
+     FROM public.refresh_token_families
+     WHERE current_refresh_token = $1
+     LIMIT 1`,
+    [refreshToken]
+  );
 
-    if (result.rows.length === 0) {
-      throw new Error('Refresh token no encontrado');
-    }
-
-    const tokenData = result.rows[0];
-
+  if (currentResult.rows.length > 0) {
+    const tokenData = currentResult.rows[0];
     if (tokenData.revoked) {
-      throw new Error('Refresh token revocado');
+      logRevokedRefreshToken(tokenData.revocation_reason, tokenData.family_id);
+      throw createRefreshTokenError(
+        'Refresh token revocado',
+        REVOKED_REFRESH_TOKEN_CODE
+      );
     }
-
-    if (new Date(tokenData.expires_at) < new Date()) {
-      throw new Error('Refresh token expirado');
+    if (new Date(tokenData.expires_at) <= new Date()) {
+      throw createRefreshTokenError('Refresh token expirado');
     }
-
     return tokenData;
-  } catch (error) {
-    logger.error('Error verifying refresh token:', error);
-    throw new Error('Refresh token inválido');
   }
+
+  const historyResult = await query(
+    `SELECT f.family_id, f.user_id, f.user_source, f.schema_name,
+            f.current_refresh_token, f.current_access_token, f.expires_at,
+            f.revoked, f.revocation_reason, h.rotated_at,
+            (h.rotated_at >= NOW() - ($2 * INTERVAL '1 millisecond')) AS within_grace
+     FROM public.refresh_token_history h
+     JOIN public.refresh_token_families f ON f.family_id = h.family_id
+     WHERE h.token_hash = $1
+     LIMIT 1`,
+    [hashRefreshToken(refreshToken), REFRESH_ROTATION_GRACE_MS]
+  );
+  const tokenData = historyResult.rows[0];
+  if (!tokenData) {
+    throw createRefreshTokenError('Refresh token no encontrado');
+  }
+  if (tokenData.revoked) {
+    logRevokedRefreshToken(tokenData.revocation_reason, tokenData.family_id);
+    throw createRefreshTokenError(
+      'Refresh token revocado',
+      REVOKED_REFRESH_TOKEN_CODE
+    );
+  }
+  if (new Date(tokenData.expires_at) <= new Date()) {
+    throw createRefreshTokenError('Refresh token expirado');
+  }
+
+  if (tokenData.within_grace && tokenData.current_access_token) {
+    logger.info(
+      `Refresh token revocado por rotación reciente (familia ${tokenData.family_id})`
+    );
+    return {
+      ...tokenData,
+      current_access_token: decryptCurrentAccessToken(
+        tokenData.current_access_token
+      ),
+      isReplay: true,
+    };
+  }
+
+  await revokeRefreshFamily(tokenData.family_id, 'reuse');
+  logger.warn(
+    `Refresh token revocado por reuso fuera de gracia (familia ${tokenData.family_id})`
+  );
+  throw createRefreshTokenError(
+    'Refresh token revocado',
+    REVOKED_REFRESH_TOKEN_CODE
+  );
 };
 
-export const invalidateRefreshToken = async (refreshToken) => {
+export const invalidateRefreshToken = async (
+  refreshToken,
+  { strict = false, reason = 'logout' } = {}
+) => {
   try {
+    const tokenHash = hashRefreshToken(refreshToken);
+    const { rows } = await query(
+      `SELECT family_id
+       FROM public.refresh_token_families
+       WHERE current_refresh_token = $1
+       UNION ALL
+       SELECT family_id
+       FROM public.refresh_token_history
+       WHERE token_hash = $2
+       LIMIT 1`,
+      [refreshToken, tokenHash]
+    );
+    const familyId = rows[0]?.family_id;
+    if (familyId) {
+      if (await revokeRefreshFamily(familyId, reason)) {
+        logRevokedRefreshToken(reason, familyId);
+      }
+      return;
+    }
+
     await query(
-      `UPDATE public.refresh_tokens 
+      `UPDATE public.refresh_tokens
        SET revoked = TRUE, revoked_at = NOW()
        WHERE token = $1`,
       [refreshToken]
     );
   } catch (error) {
     logger.error('Error invalidating refresh token:', error);
+    if (strict) throw error;
   }
 };
 
 export const invalidateAllUserRefreshTokens = async (userId, userSource) => {
   try {
+    await query(
+      `UPDATE public.refresh_token_families
+       SET revoked = TRUE,
+           revoked_at = NOW(),
+           revocation_reason = 'all_user_sessions'
+       WHERE user_id = $1
+         AND user_source = $2
+         AND revoked = FALSE`,
+      [userId, userSource]
+    );
     await query(
       `UPDATE public.refresh_tokens 
        SET revoked = TRUE, revoked_at = NOW()
@@ -1503,27 +2009,232 @@ export const invalidateAllUserRefreshTokens = async (userId, userSource) => {
   }
 };
 
+const rotateRefreshToken = async (
+  oldRefreshToken,
+  tokenData,
+  accessToken,
+  newRefreshToken
+) => {
+  const expiresAt = new Date(jwt.decode(newRefreshToken).exp * 1000);
+  const encryptedAccessToken = encryptCurrentAccessToken(accessToken);
+  const { rows } = await query(
+    `WITH rotated AS (
+       UPDATE public.refresh_token_families
+       SET current_refresh_token = $2,
+           current_access_token = $3,
+           expires_at = $4,
+           rotated_at = NOW()
+       WHERE family_id = $5
+         AND current_refresh_token = $1
+         AND revoked = FALSE
+         AND expires_at > NOW()
+       RETURNING family_id
+     ),
+     history_inserted AS (
+       INSERT INTO public.refresh_token_history
+         (token_hash, family_id, rotated_at)
+       SELECT $6, family_id, NOW()
+       FROM rotated
+       ON CONFLICT (token_hash) DO NOTHING
+       RETURNING family_id
+     ),
+     legacy_updated AS (
+       UPDATE public.refresh_tokens rt
+       SET token = $2,
+           expires_at = $4,
+           revoked = FALSE,
+           revoked_at = NULL
+       FROM rotated
+       WHERE rt.token = $1
+       RETURNING rt.user_id
+     )
+     SELECT family_id
+     FROM rotated
+     WHERE EXISTS (SELECT 1 FROM history_inserted)`,
+    [
+      oldRefreshToken,
+      newRefreshToken,
+      encryptedAccessToken,
+      expiresAt,
+      tokenData.family_id,
+      hashRefreshToken(oldRefreshToken),
+    ]
+  );
+
+  if (rows.length > 0) {
+    return { token: accessToken, refreshToken: newRefreshToken };
+  }
+
+  const replayedToken = await verifyRefreshToken(oldRefreshToken);
+  if (replayedToken.isReplay) {
+    return {
+      token: replayedToken.current_access_token,
+      refreshToken: replayedToken.current_refresh_token,
+    };
+  }
+  throw createRefreshTokenError();
+};
+
 export const refreshAccessToken = async (refreshToken, req) => {
   try {
+    const refreshTokenPayload = jwt.verify(refreshToken, env.jwt.secret, {
+      ignoreExpiration: true,
+    });
+    if (refreshTokenPayload.userSource === 'schema') {
+      const tenantSchema = quoteTenantSchema(refreshTokenPayload.schemaName);
+      if (tenantSchema) {
+        const { rows } = await query(
+          `SELECT is_active
+           FROM ${tenantSchema}.users
+           WHERE id = $1
+           LIMIT 1`,
+          [refreshTokenPayload.userId]
+        );
+        if (rows.length === 0 || rows[0].is_active !== true) {
+          throw createInactiveUserError();
+        }
+      }
+    }
+
     const tokenData = await verifyRefreshToken(refreshToken);
+    if (tokenData.isReplay) {
+      return {
+        token: tokenData.current_access_token,
+        refreshToken: tokenData.current_refresh_token,
+      };
+    }
+    const hasBranchClaim = refreshTokenPayload.branchId !== null &&
+      refreshTokenPayload.branchId !== undefined;
+    const branchId = Number.isSafeInteger(refreshTokenPayload.branchId) && refreshTokenPayload.branchId > 0
+      ? refreshTokenPayload.branchId
+      : null;
+    const hasEmissionPointClaim = refreshTokenPayload.emissionPointId !== null &&
+      refreshTokenPayload.emissionPointId !== undefined;
+    const emissionPointId = Number.isSafeInteger(refreshTokenPayload.emissionPointId) &&
+      refreshTokenPayload.emissionPointId > 0
+      ? refreshTokenPayload.emissionPointId
+      : null;
+    const hasBusinessClaim = refreshTokenPayload.businessId !== null &&
+      refreshTokenPayload.businessId !== undefined;
+    const requestedBusinessId = hasBusinessClaim
+      ? refreshTokenPayload.businessId
+      : null;
 
     let user = null;
     let newToken = null;
+    let business = null;
+
+    const rejectStaleContext = async message => {
+      await invalidateRefreshToken(refreshToken, {
+        strict: true,
+        reason: 'stale_context',
+      });
+      const error = new Error(message);
+      error.code = 'STALE_REFRESH_CONTEXT';
+      throw error;
+    };
+
+    if (
+      (hasBranchClaim && branchId === null) ||
+      (hasEmissionPointClaim && emissionPointId === null) ||
+      (hasBusinessClaim &&
+        (typeof requestedBusinessId !== 'string' || !requestedBusinessId.trim()))
+    ) {
+      await rejectStaleContext('Invalid refresh context');
+    }
+
+    const validateRefreshBranch = async context => {
+      try {
+        await ensureRefreshBranchContext(context);
+      } catch (error) {
+        if (error.code === 'STALE_REFRESH_CONTEXT') {
+          await invalidateRefreshToken(refreshToken, {
+            strict: true,
+            reason: 'stale_context',
+          });
+        }
+        throw error;
+      }
+    };
 
     if (tokenData.user_source === 'public') {
       const result = await query(
-        `SELECT u.id, u.email, u.first_name, u.last_name, u.user_type, u.role, u.business_id,
-                b.name as business_name, b.slug as business_slug, b.schema_name
+        `SELECT u.id, u.email, u.first_name, u.last_name, u.is_active
          FROM public.users u
-         LEFT JOIN public.businesses b ON u.business_id = b.id
-         WHERE u.id = $1 AND u.is_active = true`,
+         WHERE u.id = $1`,
         [tokenData.user_id]
       );
       
-      if (result.rows.length === 0) {
-        throw new Error('Usuario no encontrado o inactivo');
+      if (result.rows.length === 0 || result.rows[0].is_active !== true) {
+        throw createInactiveUserError();
       }
-      
+
+      const membershipResult = await query(
+        `SELECT b.id, b.slug, b.schema_name, bu.is_owner, r.code AS role_code
+         FROM public.business_users bu
+         JOIN public.businesses b ON b.id = bu.business_id
+         LEFT JOIN public.roles r ON r.id = bu.role_id
+         WHERE bu.user_id = $1
+           AND bu.is_active = true
+           AND b.is_active = true
+         ORDER BY bu.is_owner DESC, b.name ASC`,
+        [tokenData.user_id]
+      );
+      const memberships = membershipResult.rows;
+      business = requestedBusinessId
+        ? memberships.find(membership =>
+          String(membership.id) === requestedBusinessId
+        ) || null
+        : memberships.length === 1
+          ? memberships[0]
+          : null;
+
+      if (hasBusinessClaim && !business) {
+        const inactiveMembership = await query(
+          `SELECT 1
+           FROM public.business_users
+           WHERE user_id = $1
+             AND business_id = $2
+             AND is_active = FALSE
+           LIMIT 1`,
+          [tokenData.user_id, requestedBusinessId]
+        );
+        if (inactiveMembership.rows.length > 0) {
+          throw createInactiveUserError();
+        }
+        await rejectStaleContext('Business membership is no longer active');
+      }
+      if ((branchId || emissionPointId) && !business) {
+        await rejectStaleContext('Business context is required for branch refresh');
+      }
+
+      const isBusinessOwner = business
+        ? business.is_owner === true
+        : memberships.some(membership => membership.is_owner === true);
+      if (business && !isBusinessOwner) {
+        await assertActiveBranchAssignment(
+          business.schema_name,
+          tokenData.user_id
+        );
+      }
+
+      if (branchId && business) {
+        await validateRefreshBranch({
+          userId: tokenData.user_id,
+          businessId: business.id,
+          schemaName: business.schema_name,
+          branchId,
+          emissionPointId,
+          userType: business.is_owner ? 'owner' : 'employee',
+        });
+      } else if (emissionPointId) {
+        await rejectStaleContext('Emission point context requires a branch');
+      }
+
+      const userType = isBusinessOwner
+        ? 'owner'
+        : (business ? 'employee' : (memberships.length > 0 ? 'employee' : 'business_user'));
+      const roleCode = business?.role_code || (isBusinessOwner ? 'owner' : 'employee');
       user = result.rows[0];
       
       newToken = jwt.sign(
@@ -1532,12 +2243,43 @@ export const refreshAccessToken = async (refreshToken, req) => {
           email: user.email,
           firstName: user.first_name,
           lastName: user.last_name,
-          userType: user.user_type || 'schema_owner',
+          userType,
+          role: isBusinessOwner ? 'owner' : business?.role_code,
+          roleCode,
+          ...(isBusinessOwner && { isOwner: true }),
+          businessId: business?.id,
+          businessSlug: business?.slug,
+          schemaName: business?.schema_name,
+          userSource: 'public',
+          branchId,
+          emissionPointId
+        },
+        env.jwt.secret,
+        { expiresIn: '8h' }
+      );
+
+    } else if (tokenData.user_source === 'admin_idon') {
+      const result = await query(
+        `SELECT id, email, first_name, last_name, role, is_active
+         FROM public.admin_users
+         WHERE id = $1`,
+        [tokenData.user_id]
+      );
+
+      if (result.rows.length === 0 || result.rows[0].is_active !== true) {
+        throw createInactiveUserError();
+      }
+
+      user = result.rows[0];
+      newToken = jwt.sign(
+        {
+          userId: user.id,
+          email: user.email,
+          firstName: user.first_name,
+          lastName: user.last_name,
+          userType: 'admin_idon',
           role: user.role,
-          businessId: user.business_id,
-          businessSlug: user.business_slug,
-          schemaName: user.schema_name,
-          userSource: 'public'
+          roleCode: user.role || 'admin',
         },
         env.jwt.secret,
         { expiresIn: '8h' }
@@ -1548,15 +2290,20 @@ export const refreshAccessToken = async (refreshToken, req) => {
         throw new Error('Schema name requerido para usuario de schema');
       }
 
+      const tenantSchema = quoteTenantSchema(tokenData.schema_name);
+      if (!tenantSchema) {
+        throw new Error('Schema name inválido para usuario de schema');
+      }
+
       const result = await query(
         `SELECT id, email, first_name, last_name, is_active
-         FROM "${tokenData.schema_name}".users
-         WHERE id = $1 AND is_active = true`,
+         FROM ${tenantSchema}.users
+         WHERE id = $1`,
         [tokenData.user_id]
       );
       
-      if (result.rows.length === 0) {
-        throw new Error('Usuario de schema no encontrado o inactivo');
+      if (result.rows.length === 0 || result.rows[0].is_active !== true) {
+        throw createInactiveUserError();
       }
       
       user = result.rows[0];
@@ -1568,7 +2315,31 @@ export const refreshAccessToken = async (refreshToken, req) => {
         [tokenData.schema_name]
       );
 
-      const business = businessResult.rows[0] || null;
+      business = businessResult.rows[0] || null;
+      if (
+        !business ||
+        (hasBusinessClaim && String(business.id) !== requestedBusinessId)
+      ) {
+        await rejectStaleContext('Business membership is no longer active');
+      }
+
+      await assertActiveBranchAssignment(
+        tokenData.schema_name,
+        tokenData.user_id
+      );
+
+      if (branchId) {
+        await validateRefreshBranch({
+          userId: tokenData.user_id,
+          businessId: business.id,
+          schemaName: tokenData.schema_name,
+          branchId,
+          emissionPointId,
+          userType: 'schema_employee',
+        });
+      } else if (emissionPointId) {
+        await rejectStaleContext('Emission point context requires a branch');
+      }
 
       newToken = jwt.sign(
         {
@@ -1580,7 +2351,9 @@ export const refreshAccessToken = async (refreshToken, req) => {
           businessId: business?.id,
           businessSlug: business?.slug,
           schemaName: tokenData.schema_name,
-          userSource: 'schema'
+          userSource: 'schema',
+          branchId,
+          emissionPointId
         },
         env.jwt.secret,
         { expiresIn: '8h' }
@@ -1590,21 +2363,55 @@ export const refreshAccessToken = async (refreshToken, req) => {
       throw new Error('Fuente de usuario no soportada');
     }
 
-    const newRefreshToken = await generateRefreshToken(
+    const newRefreshToken = signRefreshToken(
       tokenData.user_id,
       tokenData.user_source,
-      tokenData.schema_name
+      tokenData.schema_name,
+      branchId,
+      emissionPointId,
+      business?.id || null
     );
 
-    await invalidateRefreshToken(refreshToken);
-
-    return {
-      token: newToken,
-      refreshToken: newRefreshToken
-    };
+    return await rotateRefreshToken(
+      refreshToken,
+      tokenData,
+      newToken,
+      newRefreshToken
+    );
 
   } catch (error) {
+    if (
+      error.code === INVALID_REFRESH_TOKEN_CODE ||
+      error.code === REVOKED_REFRESH_TOKEN_CODE
+    ) {
+      throw error;
+    }
+    if (error.code === INACTIVE_USER_CODE) {
+      await invalidateRefreshToken(refreshToken, { reason: 'inactive_user' });
+      throw error;
+    }
+    if (error.code === NO_BRANCH_ASSIGNED_CODE) {
+      await invalidateRefreshToken(refreshToken, {
+        strict: true,
+        reason: 'no_branch_assigned',
+      });
+      throw error;
+    }
+    if (error.code === 'STALE_REFRESH_CONTEXT') {
+      throw error;
+    }
+    if (
+      error.name === 'TokenExpiredError' ||
+      error.name === 'JsonWebTokenError'
+    ) {
+      throw createRefreshTokenError(
+        error.name === 'TokenExpiredError'
+          ? 'Refresh token expirado'
+          : 'Refresh token inválido'
+      );
+    }
+
     logger.error('Refresh access token error:', error);
-    throw new Error('Invalid refresh token');
+    throw error;
   }
 };

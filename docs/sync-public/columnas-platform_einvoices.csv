@@ -1,0 +1,51 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,platform_einvoices,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,platform_einvoices,order_id,uuid,uuid,YES,,NO,,NEVER
+production,platform_einvoices,billing_history_id,uuid,uuid,YES,,NO,,NEVER
+production,platform_einvoices,invoice_number,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoices,access_key,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoices,auth_number,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoices,customer_id,uuid,uuid,YES,,NO,,NEVER
+production,platform_einvoices,customer_name,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoices,customer_ruc,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoices,customer_email,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoices,customer_phone,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoices,subtotal,numeric,numeric,YES,0,NO,,NEVER
+production,platform_einvoices,iva_amount,numeric,numeric,YES,0,NO,,NEVER
+production,platform_einvoices,total,numeric,numeric,YES,0,NO,,NEVER
+production,platform_einvoices,discount_amount,numeric,numeric,YES,0,NO,,NEVER
+production,platform_einvoices,items,jsonb,jsonb,YES,,NO,,NEVER
+production,platform_einvoices,signed_xml,text,text,YES,,NO,,NEVER
+production,platform_einvoices,status,varchar,character varying,YES,'pendiente'::character varying,NO,,NEVER
+production,platform_einvoices,sri_message,text,text,YES,,NO,,NEVER
+production,platform_einvoices,sri_json,jsonb,jsonb,YES,,NO,,NEVER
+production,platform_einvoices,emission_date,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,platform_einvoices,auth_date,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,platform_einvoices,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,platform_einvoices,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,platform_einvoices,credited_amount,numeric,numeric,YES,0,NO,,NEVER
+development,platform_einvoices,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,platform_einvoices,order_id,uuid,uuid,YES,,NO,,NEVER
+development,platform_einvoices,billing_history_id,uuid,uuid,YES,,NO,,NEVER
+development,platform_einvoices,invoice_number,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoices,access_key,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoices,auth_number,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoices,customer_id,uuid,uuid,YES,,NO,,NEVER
+development,platform_einvoices,customer_name,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoices,customer_ruc,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoices,customer_email,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoices,customer_phone,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoices,subtotal,numeric,numeric,YES,0,NO,,NEVER
+development,platform_einvoices,iva_amount,numeric,numeric,YES,0,NO,,NEVER
+development,platform_einvoices,total,numeric,numeric,YES,0,NO,,NEVER
+development,platform_einvoices,discount_amount,numeric,numeric,YES,0,NO,,NEVER
+development,platform_einvoices,items,jsonb,jsonb,YES,,NO,,NEVER
+development,platform_einvoices,signed_xml,text,text,YES,,NO,,NEVER
+development,platform_einvoices,status,varchar,character varying,YES,'pendiente'::character varying,NO,,NEVER
+development,platform_einvoices,sri_message,text,text,YES,,NO,,NEVER
+development,platform_einvoices,sri_json,jsonb,jsonb,YES,,NO,,NEVER
+development,platform_einvoices,emission_date,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,platform_einvoices,auth_date,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,platform_einvoices,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,platform_einvoices,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,platform_einvoices,credited_amount,numeric,numeric,YES,0,NO,,NEVER

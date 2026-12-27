@@ -1,0 +1,24 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,refresh_tokens,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,refresh_tokens,user_id,uuid,uuid,NO,,NO,,NEVER
+production,refresh_tokens,user_source,varchar,character varying,NO,,NO,,NEVER
+production,refresh_tokens,schema_name,varchar,character varying,YES,,NO,,NEVER
+production,refresh_tokens,token,text,text,NO,,NO,,NEVER
+production,refresh_tokens,expires_at,timestamp,timestamp without time zone,NO,,NO,,NEVER
+production,refresh_tokens,created_at,timestamp,timestamp without time zone,YES,now(),NO,,NEVER
+production,refresh_tokens,revoked,bool,boolean,YES,false,NO,,NEVER
+production,refresh_tokens,revoked_at,timestamp,timestamp without time zone,YES,,NO,,NEVER
+production,refresh_tokens,last_used_at,timestamp,timestamp without time zone,YES,,NO,,NEVER
+production,refresh_tokens,user_agent,text,text,YES,,NO,,NEVER
+production,refresh_tokens,ip_address,text,text,YES,,NO,,NEVER
+development,refresh_tokens,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,refresh_tokens,user_id,uuid,uuid,NO,,NO,,NEVER
+development,refresh_tokens,token,text,text,NO,,NO,,NEVER
+development,refresh_tokens,expires_at,timestamptz,timestamp with time zone,NO,,NO,,NEVER
+development,refresh_tokens,revoked,bool,boolean,YES,false,NO,,NEVER
+development,refresh_tokens,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,refresh_tokens,user_source,varchar,character varying,YES,'user'::character varying,NO,,NEVER
+development,refresh_tokens,schema_name,varchar,character varying,YES,,NO,,NEVER
+development,refresh_tokens,branch_id,int4,integer,YES,,NO,,NEVER
+development,refresh_tokens,business_id,uuid,uuid,YES,,NO,,NEVER
+development,refresh_tokens,revoked_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER

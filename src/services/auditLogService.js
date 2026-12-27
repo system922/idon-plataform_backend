@@ -2,14 +2,14 @@ import { query } from '../config/database.js';
 
 export const createAuditLog = async (
   schema,
-  { user_id, table_name, action, record_id = null, old_values = null, new_values = null, description = '' }
+  { user_id, branch_id = null, table_name, action, record_id = null, old_values = null, new_values = null, description = '' }
 ) => {
   const { rows } = await query(
     `INSERT INTO "${schema}".audit_logs
-      (user_id, table_name, action, record_id, old_values, new_values, description)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+      (user_id, branch_id, table_name, action, record_id, old_values, new_values, description)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
-    [user_id, table_name, action, record_id, old_values, new_values, description]
+    [user_id, branch_id, table_name, action, record_id, old_values, new_values, description]
   );
   return rows[0];
 };
@@ -19,16 +19,21 @@ export async function listAuditLogsWithUser(schema, { limit = 100, table_name, a
   const params = [];
   let idx = 1;
 
-  if (table_name)   { where.push(`table_name = $${idx++}`); params.push(table_name); }
-  if (action)       { where.push(`action = $${idx++}`);     params.push(action); }
-  if (user_id)      { where.push(`user_id = $${idx++}`);    params.push(user_id); }
+  if (table_name)   { where.push(`al.table_name = $${idx++}`); params.push(table_name); }
+  if (action)       { where.push(`al.action = $${idx++}`);     params.push(action); }
+  if (user_id)      { where.push(`al.user_id = $${idx++}`);    params.push(user_id); }
 
   const whereStr = where.length ? `WHERE ${where.join(' AND ')}` : '';
   params.push(limit);
 
   // 1. Obtén los logs de audit_logs
   const { rows: logs } = await query(
-    `SELECT * FROM "${schema}".audit_logs ${whereStr} ORDER BY created_at DESC LIMIT $${idx}`,
+    `SELECT al.*, b.name AS branch_name
+     FROM "${schema}".audit_logs al
+     LEFT JOIN "${schema}".branches b ON b.id = al.branch_id
+     ${whereStr}
+     ORDER BY al.created_at DESC
+     LIMIT $${idx}`,
     params
   );
   if (!logs.length) return [];

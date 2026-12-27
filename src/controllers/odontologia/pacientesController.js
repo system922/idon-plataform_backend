@@ -170,6 +170,7 @@ export const create = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'pacientes',
         action: 'CREATE',
         record_id: paciente.id,
@@ -262,6 +263,7 @@ export const update = async (req, res) => {
       if (Object.keys(newValues).length > 0) {
         await auditLogService.createAuditLog(schema, {
           user_id: userId,
+          branch_id: req.user?.branchId || null,
           table_name: 'pacientes',
           action: 'UPDATE',
           record_id: paciente.id,
@@ -312,6 +314,7 @@ export const remove = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'pacientes',
         action: 'DELETE',
         record_id: id,

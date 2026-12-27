@@ -2,13 +2,38 @@ import express from 'express';
 import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
+import { resolveBranchScope } from '../utils/branchScope.js';
+import { appendEmployeeBranchCondition, employeeIsInBranchScope } from '../utils/employeeBranchScope.js';
+import { invalidateFinancialCaches } from '../utils/financialCache.js';
+import { emitToBranch, emitToBusiness } from '../socket.js';
+import crypto from 'node:crypto';
 
 const router = express.Router();
+async function getPayrollBranchScope(schema, req, requestedBranchId = req.query.branch_id ?? req.query.branchId) {
+  return resolveBranchScope(schema, req.user, requestedBranchId);
+}
+
+function appendPayrollEmployeeScope(schema, scope, params, alias = 'e') {
+  const condition = appendEmployeeBranchCondition(schema, alias, scope, params);
+  return condition ? `(${condition})` : null;
+}
+
+router.use((req, res, next) => {
+  let action = null;
+  if (req.method === 'GET' || req.method === 'HEAD' || req.path === '/diagnostic') action = 'read';
+  else if (req.method === 'DELETE') action = 'delete';
+  else if (req.method === 'POST' && req.path === '/pay') action = 'update';
+  else if (req.method === 'POST') action = 'create';
+  if (!action) return next();
+  return requireFeatureAction('employees.payroll', action)(req, res, next);
+});
 
 /* ================= DIAGNÓSTICO - VER EMPLEADOS ================== */
 router.get('/test-employees', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
+    const branchScope = await getPayrollBranchScope(schema, req);
     console.log('🔍 Schema para diagnóstico:', schema);
     
     const tableCheck = await query(`
@@ -24,11 +49,14 @@ router.get('/test-employees', authMiddleware, async (req, res) => {
       return res.json([]);
     }
     
+    const params = [];
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
     const employees = await query(`
       SELECT id, full_name, status, salary 
-      FROM ${schema}.employees
-      WHERE status = 'active'
-    `);
+      FROM "${schema}".employees e
+      WHERE e.status = 'active'
+        ${branchCondition ? `AND ${branchCondition}` : ''}
+    `, params);
     
     console.log(`📊 Empleados activos encontrados: ${employees.rows.length}`);
     employees.rows.forEach(emp => {
@@ -38,48 +66,24 @@ router.get('/test-employees', authMiddleware, async (req, res) => {
     res.json(employees.rows);
   } catch (err) {
     console.error('Error diagnóstico:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
 /* ================= CREAR TABLAS SI NO EXISTEN ================== */
 async function ensureTablesExist(schema) {
-  await query(`
-    CREATE TABLE IF NOT EXISTS ${schema}.employee_payrolls (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      employee_id UUID NOT NULL,
-      period_start DATE NOT NULL,
-      period_end DATE NOT NULL,
-      payment_date DATE,
-      base_salary DECIMAL(12,2) DEFAULT 0,
-      total_hours DECIMAL(10,2) DEFAULT 0,
-      extra_hours DECIMAL(10,2) DEFAULT 0,
-      bonuses DECIMAL(12,2) DEFAULT 0,
-      deductions DECIMAL(12,2) DEFAULT 0,
-      gross_salary DECIMAL(12,2) DEFAULT 0,
-      net_salary DECIMAL(12,2) DEFAULT 0,
-      status VARCHAR(20) DEFAULT 'generated',
-      notes TEXT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      payment_type VARCHAR(20) DEFAULT 'hourly'
-    )
-  `);
-
-  await query(`ALTER TABLE ${schema}.employee_payrolls ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20) DEFAULT 'hourly'`);
-
-  await query(`
-    CREATE TABLE IF NOT EXISTS ${schema}.employee_payroll_details (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      payroll_id UUID REFERENCES ${schema}.employee_payrolls(id) ON DELETE CASCADE,
-      concept VARCHAR(100) NOT NULL,
-      type VARCHAR(50) NOT NULL,
-      amount DECIMAL(12,2) NOT NULL,
-      notes TEXT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  console.log(`✅ Tablas aseguradas en schema: ${schema}`);
+  const { rows } = await query(
+    `SELECT
+       to_regclass(format('%I.%I', $1, 'employee_payrolls')) IS NOT NULL AS payrolls,
+       to_regclass(format('%I.%I', $1, 'employee_payroll_details')) IS NOT NULL AS details,
+       to_regclass(format('%I.%I', $1, 'employees')) IS NOT NULL AS employees`,
+    [schema]
+  );
+  if (!rows[0]?.payrolls || !rows[0]?.details || !rows[0]?.employees) {
+    const error = new Error('Faltan estructuras provisionadas de nómina');
+    error.status = 409;
+    throw error;
+  }
 }
 
 /* ================= GENERAR NÓMINA (previsualización) ================== */
@@ -88,6 +92,7 @@ router.post('/generate', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { start, end, payment_type = 'hourly', employee_ids } = req.body;
+    const branchScope = await getPayrollBranchScope(schema, req, req.body.branch_id);
     
     console.log('📝 Generando nómina:', { start, end, payment_type, employee_ids, schema });
     
@@ -95,13 +100,15 @@ router.post('/generate', authMiddleware, async (req, res) => {
 
     await ensureTablesExist(schema);
 
-    let params = [];
-    let whereClause = "WHERE status = 'active'";
+    const params = [];
+    const conditions = ["e.status = 'active'"];
     
     if (employee_ids && Array.isArray(employee_ids) && employee_ids.length > 0) {
-      whereClause += " AND id = ANY($1)";
-      params = [employee_ids];
+      params.push(employee_ids);
+      conditions.push(`e.id = ANY($${params.length}::uuid[])`);
     }
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
+    if (branchCondition) conditions.push(branchCondition);
 
     // Obtener empleados con su tipo de pago
     const employeesRes = await query(`
@@ -110,8 +117,8 @@ router.post('/generate', authMiddleware, async (req, res) => {
         full_name, 
         COALESCE(salary, 0) as salary,
         COALESCE(payment_type, 'hourly') as emp_payment_type
-      FROM ${schema}.employees
-      ${whereClause}
+      FROM "${schema}".employees e
+      WHERE ${conditions.join(' AND ')}
     `, params);
     
     console.log(`📊 Empleados encontrados: ${employeesRes.rows.length}`);
@@ -254,7 +261,7 @@ router.post('/generate', authMiddleware, async (req, res) => {
 
   } catch (err) {
     console.error('Error generando nómina:', err);
-    res.status(500).json({ error: 'Error generando nómina: ' + err.message });
+    res.status(err.status || 500).json({ error: 'Error generando nómina: ' + err.message });
   }
 });
 
@@ -264,6 +271,7 @@ router.post('/', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { rows, start, end, type, payment_type = 'hourly' } = req.body;
+    const branchScope = await getPayrollBranchScope(schema, req, req.body.branch_id);
     
     console.log('💾 Guardando nómina:', { 
       rowsCount: rows?.length, 
@@ -279,6 +287,11 @@ router.post('/', authMiddleware, async (req, res) => {
     }
 
     await ensureTablesExist(schema);
+    for (const row of rows) {
+      if (!row.employee_id || !await employeeIsInBranchScope(schema, row.employee_id, branchScope)) {
+        return res.status(403).json({ error: 'La nómina incluye colaboradores fuera de tus sucursales autorizadas.' });
+      }
+    }
 
     const startDate = new Date(start);
     const endDate = new Date(end);
@@ -429,7 +442,7 @@ router.post('/', authMiddleware, async (req, res) => {
 
   } catch (err) {
     console.error('❌ Error crítico guardando nómina:', err);
-    res.status(500).json({ error: 'Error guardando nómina: ' + err.message });
+    res.status(err.status || 500).json({ error: 'Error guardando nómina: ' + err.message });
   }
 });
 
@@ -438,6 +451,7 @@ router.get('/saved', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { start, end, payment_type = 'hourly' } = req.query;
+    const branchScope = await getPayrollBranchScope(schema, req);
     
     console.log('📋 Consultando nómina guardada (no pagadas):', { start, end, payment_type });
     
@@ -450,6 +464,8 @@ router.get('/saved', authMiddleware, async (req, res) => {
     await ensureTablesExist(schema);
 
     // FILTRO: SOLO status != 'paid'
+    const params = [start, end, payment_type];
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
     const payrollRes = await query(`
       SELECT 
         p.id as payroll_id, 
@@ -467,8 +483,9 @@ router.get('/saved', authMiddleware, async (req, res) => {
         AND p.period_end = $2 
         AND p.payment_type = $3
         AND p.status != 'paid'
+        ${branchCondition ? `AND ${branchCondition}` : ''}
       ORDER BY e.full_name
-    `, [start, end, payment_type]);
+    `, params);
     
     const transformed = payrollRes.rows.map(row => ({
       payroll_id: row.payroll_id,
@@ -494,7 +511,7 @@ router.get('/saved', authMiddleware, async (req, res) => {
 
   } catch (err) {
     console.error('Error consultando nómina guardada:', err);
-    res.status(500).json({ error: 'Error consultando nómina guardada: ' + err.message });
+    res.status(err.status || 500).json({ error: 'Error consultando nómina guardada: ' + err.message });
   }
 });
 
@@ -503,23 +520,29 @@ router.get('/details/:payroll_id', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { payroll_id } = req.params;
+    const branchScope = await getPayrollBranchScope(schema, req);
+    const params = [payroll_id];
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
     
     console.log('📋 Consultando detalle de nómina:', payroll_id);
     
     if (!payroll_id) return res.status(400).json({ error: 'payroll_id requerido' });
 
     const detailsRes = await query(`
-      SELECT concept, type, amount, notes
-      FROM ${schema}.employee_payroll_details
-      WHERE payroll_id = $1
-      ORDER BY created_at ASC
-    `, [payroll_id]);
+      SELECT d.concept, d.type, d.amount, d.notes
+      FROM "${schema}".employee_payroll_details d
+      JOIN "${schema}".employee_payrolls p ON p.id = d.payroll_id
+      JOIN "${schema}".employees e ON e.id = p.employee_id
+      WHERE d.payroll_id = $1
+        ${branchCondition ? `AND ${branchCondition}` : ''}
+      ORDER BY d.created_at ASC
+    `, params);
     
     res.json(detailsRes.rows || []);
 
   } catch (err) {
     console.error('Error consultando detalle:', err);
-    res.json([]);
+    res.status(err.status || 500).json(err.status ? { error: err.message } : []);
   }
 });
 
@@ -528,6 +551,7 @@ router.post('/diagnostic', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { rows, start, end, payment_type } = req.body;
+    const branchScope = await getPayrollBranchScope(schema, req, req.body.branch_id);
     
     console.log('🔍 DIAGNÓSTICO DE NÓMINA:');
     console.log('Schema:', schema);
@@ -538,6 +562,9 @@ router.post('/diagnostic', authMiddleware, async (req, res) => {
     
     if (rows && rows.length > 0) {
       console.log('Primera fila:', JSON.stringify(rows[0], null, 2));
+      if (!await employeeIsInBranchScope(schema, rows[0].employee_id, branchScope)) {
+        return res.status(403).json({ error: 'No tienes acceso al colaborador seleccionado.' });
+      }
       
       const employeeCheck = await query(`
         SELECT id, full_name, status FROM ${schema}.employees WHERE id = $1
@@ -557,11 +584,14 @@ router.post('/diagnostic', authMiddleware, async (req, res) => {
 router.get('/all-saved', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
+    const branchScope = await getPayrollBranchScope(schema, req);
     console.log('📋 Consultando todas las nóminas guardadas no pagadas en schema:', schema);
     
     await ensureTablesExist(schema);
     
     // FILTRO: SOLO status != 'paid'
+    const params = [];
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
     const payrollsRes = await query(`
       SELECT 
         p.id as payroll_id,
@@ -580,8 +610,9 @@ router.get('/all-saved', authMiddleware, async (req, res) => {
       FROM ${schema}.employee_payrolls p
       JOIN ${schema}.employees e ON e.id = p.employee_id
       WHERE p.status != 'paid'
+        ${branchCondition ? `AND ${branchCondition}` : ''}
       ORDER BY p.period_start DESC, p.created_at DESC
-    `);
+    `, params);
     
     console.log(`📊 Nóminas no pagadas encontradas: ${payrollsRes.rows.length}`);
     
@@ -626,7 +657,7 @@ router.get('/all-saved', authMiddleware, async (req, res) => {
     
   } catch (err) {
     console.error('Error obteniendo todas las nóminas:', err);
-    res.status(500).json({ error: 'Error obteniendo nóminas: ' + err.message });
+    res.status(err.status || 500).json({ error: 'Error obteniendo nóminas: ' + err.message });
   }
 });
 
@@ -634,8 +665,11 @@ router.get('/all-saved', authMiddleware, async (req, res) => {
 router.get('/all-paid', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
+    const branchScope = await getPayrollBranchScope(schema, req);
     await ensureTablesExist(schema);
 
+    const params = [];
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
     const payrollsRes = await query(`
       SELECT
         p.id as payroll_id,
@@ -654,8 +688,9 @@ router.get('/all-paid', authMiddleware, async (req, res) => {
       FROM ${schema}.employee_payrolls p
       JOIN ${schema}.employees e ON e.id = p.employee_id
       WHERE p.status = 'paid'
+        ${branchCondition ? `AND ${branchCondition}` : ''}
       ORDER BY p.payment_date DESC, p.period_start DESC
-    `);
+    `, params);
 
     const groupedPayrolls = new Map();
     payrollsRes.rows.forEach(payroll => {
@@ -678,7 +713,7 @@ router.get('/all-paid', authMiddleware, async (req, res) => {
     res.json(Array.from(groupedPayrolls.values()));
   } catch (err) {
     console.error('Error obteniendo nóminas pagadas:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -687,6 +722,7 @@ router.get('/saved-by-date', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { start_date, end_date } = req.query;
+    const branchScope = await getPayrollBranchScope(schema, req);
     
     console.log('📋 Consultando detalle de nómina por fecha (solo no pagadas):', { start_date, end_date, schema });
     
@@ -701,6 +737,8 @@ router.get('/saved-by-date', authMiddleware, async (req, res) => {
     const daysInPeriod = Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24)) + 1;
     
     // FILTRO: SOLO status != 'paid'
+    const params = [start_date, end_date];
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
     const payrollsRes = await query(`
       SELECT 
         p.id as payroll_id,
@@ -721,8 +759,9 @@ router.get('/saved-by-date', authMiddleware, async (req, res) => {
       WHERE p.period_start = $1 
         AND p.period_end = $2
         AND p.status != 'paid'
+        ${branchCondition ? `AND ${branchCondition}` : ''}
       ORDER BY e.full_name
-    `, [start_date, end_date]);
+    `, params);
     
     console.log(`📊 Detalles no pagados encontrados: ${payrollsRes.rows.length}`);
     
@@ -745,7 +784,7 @@ router.get('/saved-by-date', authMiddleware, async (req, res) => {
     
   } catch (err) {
     console.error('Error consultando detalle por fecha:', err);
-    res.status(500).json({ error: 'Error consultando detalle: ' + err.message });
+    res.status(err.status || 500).json({ error: 'Error consultando detalle: ' + err.message });
   }
 });
 
@@ -754,6 +793,7 @@ router.delete('/:payroll_id', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { payroll_id } = req.params;
+    const branchScope = await getPayrollBranchScope(schema, req);
     
     console.log('🗑️ Eliminando nómina:', payroll_id);
     
@@ -763,11 +803,19 @@ router.delete('/:payroll_id', authMiddleware, async (req, res) => {
     
     await ensureTablesExist(schema);
     
+    const params = [payroll_id];
+    const branchCondition = appendPayrollEmployeeScope(schema, branchScope, params);
     const result = await query(`
-      DELETE FROM ${schema}.employee_payrolls
-      WHERE id = $1
+      DELETE FROM "${schema}".employee_payrolls p
+      WHERE p.id = $1
+        ${Array.isArray(branchScope.branchIds) ? `AND EXISTS (
+          SELECT 1
+          FROM "${schema}".employees e
+          WHERE e.id = p.employee_id
+            ${branchCondition ? `AND ${branchCondition}` : ''}
+        )` : ''}
       RETURNING id
-    `, [payroll_id]);
+    `, params);
     
     if (result.rowCount === 0) {
       return res.status(404).json({ error: 'Nómina no encontrada' });
@@ -778,7 +826,7 @@ router.delete('/:payroll_id', authMiddleware, async (req, res) => {
     
   } catch (err) {
     console.error('Error eliminando nómina:', err);
-    res.status(500).json({ error: 'Error eliminando nómina: ' + err.message });
+    res.status(err.status || 500).json({ error: 'Error eliminando nómina: ' + err.message });
   }
 });
 
@@ -787,12 +835,34 @@ router.post('/pay', authMiddleware, async (req, res) => {
   let client = null;
   try {
     const schema = await getSchemaName(req);
-    const { payroll_id, employee_id, employee_name, amount, payment_method, user_id } = req.body;
+    const { payroll_id, employee_id, employee_name, amount, payment_method } = req.body;
     
     console.log('💰 Registrando pago de nómina:', { payroll_id, employee_name, amount, payment_method });
     
     if (!payroll_id || !amount || amount <= 0) {
       return res.status(400).json({ error: 'payroll_id y amount válido son requeridos' });
+    }
+
+    const branchScope = await resolveBranchScope(
+      schema,
+      req.user,
+      req.body.branch_id ?? req.user?.branchId
+    );
+    if (branchScope.branchId == null) {
+      return res.status(400).json({ error: 'Selecciona la sucursal del pago de nómina' });
+    }
+
+    const payrollEmployee = await query(
+      `SELECT p.id
+       FROM "${schema}".employee_payrolls p
+       JOIN "${schema}".employees e ON e.id = p.employee_id
+       JOIN "${schema}".employee_branch_assignments eba
+         ON eba.employee_id = e.id AND eba.branch_id = $3
+       WHERE p.id = $1 AND e.id = $2`,
+      [payroll_id, employee_id, branchScope.branchId]
+    );
+    if (!payrollEmployee.rows.length) {
+      return res.status(404).json({ error: 'Nómina no encontrada para el colaborador y sucursal seleccionados.' });
     }
     
     let payrollCategoryId = null;
@@ -815,36 +885,48 @@ router.post('/pay', authMiddleware, async (req, res) => {
     }
     
     const expenseResult = await query(`
-      INSERT INTO "${schema}".expenses (amount, description, reference, category_id, created_by, date)
-      VALUES ($1, $2, $3, $4, $5, CURRENT_DATE)
-      RETURNING id
+      INSERT INTO "${schema}".expenses (amount, description, reference, category_id, created_by, date, branch_id)
+      VALUES ($1, $2, $3, $4, $5, CURRENT_DATE, $6)
+      RETURNING id, date
     `, [
       amount,
       `Pago de nómina a ${employee_name} - ${payment_method === 'cash' ? 'Efectivo' : 'Transferencia'}`,
       `Payroll ID: ${payroll_id}`,
       payrollCategoryId,
-      user_id || null
+      req.user?.userId || null,
+      branchScope.branchId
     ]);
     
     await query(`
       UPDATE "${schema}".employee_payrolls 
       SET status = 'paid', payment_date = CURRENT_DATE
-      WHERE id = $1
-    `, [payroll_id]);
+      WHERE id = $1 AND employee_id = $2
+    `, [payroll_id, employee_id]);
 
     await query(`
       INSERT INTO "${schema}".audit_logs (
-        user_id, action, table_name, description, new_values, created_at
+        user_id, branch_id, action, table_name, description, new_values, created_at
       ) VALUES (
-        $1, $2, $3, $4, $5, NOW()
+        $1, $2, $3, $4, $5, $6, NOW()
       )
     `, [
-      user_id || null,
+      req.user?.userId || null,
+      branchScope.branchId,
       'payroll_payment',
       'expenses',
       `Pago de nómina a ${employee_name} por $${amount} - Método: ${payment_method === 'cash' ? 'Efectivo' : 'Transferencia'}`,
       JSON.stringify({ amount, employee_id, employee_name, payment_method, payroll_id })
     ]);
+
+    await invalidateFinancialCaches(req.businessId, [expenseResult.rows[0].date]);
+    const businessId = req.businessId || req.user?.businessId;
+    const eventId = crypto.randomUUID();
+    emitToBusiness(businessId, 'data_changed', {
+      eventId, entity: 'expenses', action: 'created', expenseId: expenseResult.rows[0].id
+    });
+    emitToBranch(businessId, branchScope.branchId, 'data_changed', {
+      eventId, entity: 'expenses', action: 'created', expenseId: expenseResult.rows[0].id
+    });
     
     res.json({ 
       success: true, 
@@ -854,7 +936,7 @@ router.post('/pay', authMiddleware, async (req, res) => {
     
   } catch (err) {
     console.error('Error registrando pago de nómina:', err);
-    res.status(500).json({ error: 'Error registrando pago: ' + err.message });
+    res.status(err.status || 500).json({ error: 'Error registrando pago: ' + err.message });
   }
 });
 

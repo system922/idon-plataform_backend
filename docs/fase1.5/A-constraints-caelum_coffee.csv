@@ -1,0 +1,32 @@
+schema_name,table_name,conname,contype,convalidated,condeferrable,definition
+tenant_caelum_coffee,accounts_receivable,accounts_receivable_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,business_profile,business_profile_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,business_profile,only_one_row,c,true,false,"CHECK (id = 1)"
+tenant_caelum_coffee,cash_register_closing,cash_register_closing_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,cash_register_openings,cash_register_openings_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,cash_register_openings,uq_opening_date_user,u,true,false,"UNIQUE (date, user_id)"
+tenant_caelum_coffee,customers,customers_document_number_key,u,true,false,UNIQUE (document_number)
+tenant_caelum_coffee,customers,customers_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,einvoices,einvoices_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,inventory_movements,inventory_movements_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,inventory_movements,inventory_movements_product_id_fkey,f,true,false,FOREIGN KEY (product_id) REFERENCES tenant_caelum_coffee.products(id) ON DELETE CASCADE
+tenant_caelum_coffee,pos_order_items,pos_order_items_order_id_fkey,f,true,false,FOREIGN KEY (order_id) REFERENCES tenant_caelum_coffee.pos_orders(id) ON DELETE CASCADE
+tenant_caelum_coffee,pos_order_items,pos_order_items_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,pos_order_items,pos_order_items_product_id_fkey,f,true,false,FOREIGN KEY (product_id) REFERENCES tenant_caelum_coffee.products(id) ON DELETE RESTRICT
+tenant_caelum_coffee,pos_orders,pos_orders_created_by_fkey,f,true,false,FOREIGN KEY (created_by) REFERENCES tenant_caelum_coffee.users(id) ON DELETE SET NULL
+tenant_caelum_coffee,pos_orders,pos_orders_customer_id_fkey,f,true,false,FOREIGN KEY (customer_id) REFERENCES tenant_caelum_coffee.customers(id) ON DELETE SET NULL
+tenant_caelum_coffee,pos_orders,pos_orders_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,pos_payments,pos_payments_order_id_fkey,f,true,false,FOREIGN KEY (order_id) REFERENCES tenant_caelum_coffee.pos_orders(id) ON DELETE RESTRICT
+tenant_caelum_coffee,pos_payments,pos_payments_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,products,products_category_id_fkey,f,true,false,FOREIGN KEY (category_id) REFERENCES tenant_caelum_coffee.categories(id) ON DELETE SET NULL
+tenant_caelum_coffee,products,products_code_key,u,true,false,UNIQUE (code)
+tenant_caelum_coffee,products,products_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,receivable_payments,receivable_payments_amount_check,c,true,false,CHECK (amount > 0::numeric)
+tenant_caelum_coffee,receivable_payments,receivable_payments_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,receivable_payments,receivable_payments_receivable_id_fkey,f,true,false,FOREIGN KEY (receivable_id) REFERENCES tenant_caelum_coffee.accounts_receivable(id) ON DELETE CASCADE
+tenant_caelum_coffee,roles,roles_name_key,u,true,false,UNIQUE (name)
+tenant_caelum_coffee,roles,roles_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,settings,settings_pkey,p,true,false,PRIMARY KEY (key)
+tenant_caelum_coffee,users,users_email_key,u,true,false,UNIQUE (email)
+tenant_caelum_coffee,users,users_pkey,p,true,false,PRIMARY KEY (id)
+tenant_caelum_coffee,users,users_role_id_fkey,f,true,false,FOREIGN KEY (role_id) REFERENCES tenant_caelum_coffee.roles(id) ON DELETE RESTRICT

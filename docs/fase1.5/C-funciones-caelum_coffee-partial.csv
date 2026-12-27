@@ -1,0 +1,5 @@
+schema_name,proname,arguments,language,prosecdef,definition
+tenant_caelum_coffee,get_next_order_number,p_date date,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row
+tenant_caelum_coffee,get_next_order_number,,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row
+tenant_caelum_coffee,next_daily_order_number,,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row
+tenant_caelum_coffee,update_updated_at_column,,plpgsql,false,PARTIAL: definition captured in session output not persisted as complete CSV row

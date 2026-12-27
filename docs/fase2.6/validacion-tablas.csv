@@ -1,0 +1,4 @@
+metric,value
+table_count_before_schema_migrations,102
+table_count_with_schema_migrations,103
+manifest_tables_created_before_patch,97

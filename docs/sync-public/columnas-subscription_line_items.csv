@@ -1,0 +1,15 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,subscription_line_items,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,subscription_line_items,subscription_id,uuid,uuid,NO,,NO,,NEVER
+production,subscription_line_items,module_id,uuid,uuid,NO,,NO,,NEVER
+production,subscription_line_items,quantity,int4,integer,YES,1,NO,,NEVER
+production,subscription_line_items,unit_price,numeric,numeric,YES,,NO,,NEVER
+production,subscription_line_items,total_price,numeric,numeric,YES,,NO,,NEVER
+production,subscription_line_items,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,subscription_line_items,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,subscription_line_items,subscription_id,uuid,uuid,NO,,NO,,NEVER
+development,subscription_line_items,module_id,uuid,uuid,NO,,NO,,NEVER
+development,subscription_line_items,quantity,int4,integer,YES,1,NO,,NEVER
+development,subscription_line_items,unit_price,numeric,numeric,YES,,NO,,NEVER
+development,subscription_line_items,total_price,numeric,numeric,YES,,NO,,NEVER
+development,subscription_line_items,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

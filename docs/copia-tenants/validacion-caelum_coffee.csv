@@ -1,0 +1,5 @@
+tenant,base_tables_production,base_tables_development,base_tables_match,critical_table,rows_production,rows_development,rows_match
+tenant_caelum_coffee,52,52,true,pos_orders,385,385,true
+tenant_caelum_coffee,52,52,true,products,108,108,true
+tenant_caelum_coffee,52,52,true,customers,54,54,true
+tenant_caelum_coffee,52,52,true,einvoices,373,373,true

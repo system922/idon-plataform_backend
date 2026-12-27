@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,subscription_line_items,true,true,id
+production,subscription_line_items,false,true,"subscription_id,module_id"
+development,subscription_line_items,true,true,id
+development,subscription_line_items,false,true,"subscription_id,module_id"

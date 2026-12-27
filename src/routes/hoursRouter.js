@@ -2,8 +2,22 @@ import express from 'express';
 import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
 
 const router = express.Router();
+const hoursActionByMethod = {
+  GET: 'read',
+  HEAD: 'read',
+  POST: 'create',
+  PUT: 'update',
+  PATCH: 'update',
+  DELETE: 'delete',
+};
+router.use((req, res, next) => {
+  const action = hoursActionByMethod[req.method];
+  if (!action) return next();
+  return requireFeatureAction('employees.attendance', action)(req, res, next);
+});
 
 // Lista de registros de horas
 router.get('/', authMiddleware, async (req, res) => {
@@ -17,11 +31,11 @@ router.get('/', authMiddleware, async (req, res) => {
 // Registrar horas trabajadas
 router.post('/', authMiddleware, async (req, res) => {
   const schema = await getSchemaName(req);
-  const { collaborator_id, worked_date, hours } = req.body;
+  const { employee_id, collaborator_id, worked_date, hours } = req.body;
   const result = await query(
-    `INSERT INTO "${schema}".worked_hours (collaborator_id, worked_date, hours)
+    `INSERT INTO "${schema}".worked_hours (employee_id, worked_date, hours)
      VALUES ($1, $2, $3) RETURNING *`,
-    [collaborator_id, worked_date, hours]
+    [employee_id || collaborator_id, worked_date, hours]
   );
   res.json(result.rows[0]);
 });

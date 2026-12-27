@@ -1,0 +1,7 @@
+business_name,schema_name,is_active,tenant_objects,business_users,business_modules,business_features,subscriptions,migration_runs,preserved
+SYSTEM DESIGN,tenant_system_design,true,77,2,7,20,1,4,true
+PRUEBA FINAL,tenant_prueba_final,true,103,1,15,97,1,2,true
+CAELUM COFFEE,tenant_caelum_coffee,true,100,1,10,29,1,2,true
+RANCHOBRAVO S.A.S.,tenant_ranchobravo_s_a_s,true,95,1,10,31,1,2,true
+RESTAURANTE DE ASADOS MILEIKA 2,tenant_restaurante_de_asados_mileika_2,false,77,1,5,6,1,2,true
+PRUEBAS,tenant_pruebas,true,62,1,10,32,1,0,true

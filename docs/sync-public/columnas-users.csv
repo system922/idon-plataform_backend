@@ -1,0 +1,27 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,users,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,users,email,varchar,character varying,NO,,NO,,NEVER
+production,users,first_name,varchar,character varying,YES,,NO,,NEVER
+production,users,last_name,varchar,character varying,YES,,NO,,NEVER
+production,users,phone,varchar,character varying,YES,,NO,,NEVER
+production,users,document_type,varchar,character varying,YES,'cedula'::character varying,NO,,NEVER
+production,users,document_number,varchar,character varying,YES,,NO,,NEVER
+production,users,password_hash,varchar,character varying,NO,,NO,,NEVER
+production,users,is_active,bool,boolean,YES,true,NO,,NEVER
+production,users,email_verified,bool,boolean,YES,false,NO,,NEVER
+production,users,last_login_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,users,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,users,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,users,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,users,email,varchar,character varying,NO,,NO,,NEVER
+development,users,first_name,varchar,character varying,YES,,NO,,NEVER
+development,users,last_name,varchar,character varying,YES,,NO,,NEVER
+development,users,phone,varchar,character varying,YES,,NO,,NEVER
+development,users,document_type,varchar,character varying,YES,'cedula'::character varying,NO,,NEVER
+development,users,document_number,varchar,character varying,YES,,NO,,NEVER
+development,users,password_hash,varchar,character varying,NO,,NO,,NEVER
+development,users,is_active,bool,boolean,YES,true,NO,,NEVER
+development,users,email_verified,bool,boolean,YES,false,NO,,NEVER
+development,users,last_login_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,users,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,users,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

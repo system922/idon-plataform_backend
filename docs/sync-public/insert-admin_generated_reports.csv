@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+admin_generated_reports,1,0,1,1,0,copiada,1 fila insertada; JSONB serializado explicitamente.

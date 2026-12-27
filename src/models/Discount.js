@@ -6,10 +6,12 @@ export async function findAllDiscounts(schema) {
   const sql = `
     SELECT d.*,
            c.name AS category_name,
-           p.name AS product_name
+           p.name AS product_name,
+           rp.name AS reward_product_name
     FROM "${schema}".${TABLE} d
     LEFT JOIN "${schema}".categories c ON d.category_id = c.id
     LEFT JOIN "${schema}".products p ON d.product_id = p.id
+    LEFT JOIN "${schema}".products rp ON d.reward_product_id = rp.id
     ORDER BY d.priority DESC, d.created_at DESC
   `;
   const { rows } = await query(sql);
@@ -21,10 +23,12 @@ export async function findDiscountById(schema, id) {
   const sql = `
     SELECT d.*,
            c.name AS category_name,
-           p.name AS product_name
+           p.name AS product_name,
+           rp.name AS reward_product_name
     FROM "${schema}".${TABLE} d
     LEFT JOIN "${schema}".categories c ON d.category_id = c.id
     LEFT JOIN "${schema}".products p ON d.product_id = p.id
+    LEFT JOIN "${schema}".products rp ON d.reward_product_id = rp.id
     WHERE d.id = $1
   `;
   const { rows } = await query(sql, [id]);
@@ -35,8 +39,8 @@ export async function findDiscountById(schema, id) {
 export async function createDiscount(schema, data) {
   const {
     name, description, type, value, applies_to,
-    product_id, category_id, min_amount, max_discount,
-    min_quantity, code, usage_limit, days_of_week,
+    product_id, reward_product_id, category_id, min_amount, max_discount,
+    min_quantity, free_quantity, code, usage_limit, per_user_limit, days_of_week,
     start_time, end_time, start_date, end_date,
     stackable, priority, customer_segment, is_active,
     created_by
@@ -45,17 +49,17 @@ export async function createDiscount(schema, data) {
   const sql = `
     INSERT INTO "${schema}".${TABLE} (
       name, description, type, value, applies_to,
-      product_id, category_id, min_amount, max_discount,
-      min_quantity, code, usage_limit, days_of_week,
+      product_id, reward_product_id, category_id, min_amount, max_discount,
+      min_quantity, free_quantity, code, usage_limit, per_user_limit, days_of_week,
       start_time, end_time, start_date, end_date,
       stackable, priority, customer_segment, is_active, created_by
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
     RETURNING *
   `;
   const params = [
     name, description, type, value, applies_to,
-    product_id || null, category_id || null, min_amount || 0, max_discount || null,
-    min_quantity || 1, code || null, usage_limit || null, days_of_week || null,
+    product_id || null, reward_product_id || null, category_id || null, min_amount || 0, max_discount || null,
+    min_quantity || 1, free_quantity || 1, code || null, usage_limit || null, per_user_limit || null, days_of_week || null,
     start_time || null, end_time || null, start_date || null, end_date || null,
     stackable || false, priority || 0, customer_segment || 'all', is_active !== false,
     created_by || null
@@ -71,8 +75,8 @@ export async function updateDiscount(schema, id, updates) {
 
   const allowed = [
     'name', 'description', 'type', 'value', 'applies_to',
-    'product_id', 'category_id', 'min_amount', 'max_discount',
-    'min_quantity', 'code', 'usage_limit', 'days_of_week',
+    'product_id', 'reward_product_id', 'category_id', 'min_amount', 'max_discount',
+    'min_quantity', 'free_quantity', 'code', 'usage_limit', 'per_user_limit', 'days_of_week',
     'start_time', 'end_time', 'start_date', 'end_date',
     'stackable', 'priority', 'customer_segment', 'is_active'
   ];

@@ -1,0 +1,4 @@
+tenant,version,module,description,applied_at
+tenant_comidas_rapidas,core_00001-add-pos-order-inventory-processed-at,core,00001-add-pos-order-inventory-processed-at.sql,2026-12-01T19:06:17.254Z
+tenant_comidas_rapidas,core_00002-create-receivable-payments,core,00002-create-receivable-payments.sql,2026-12-03T04:35:43.905Z
+tenant_comidas_rapidas,einvoicing_00001-add-p12-base64,einvoicing,00001-add-p12-base64.sql,2026-10-29T23:34:22.153Z

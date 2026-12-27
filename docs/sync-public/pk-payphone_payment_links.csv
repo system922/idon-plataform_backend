@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,payphone_payment_links,true,true,client_transaction_id
+development,payphone_payment_links,true,true,client_transaction_id

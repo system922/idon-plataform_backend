@@ -1,8 +1,45 @@
 import express from 'express';
 import { query } from '../../config/database.js';
 import logger from '../../utils/logger.js';
+import { incrementCacheVersion } from '../../utils/cacheHelper.js';
+import { normalizePermissions, validatePermissions } from '../../utils/permissions.js';
+import { randomUUID } from 'node:crypto';
+import { recordSecurityEvent } from '../../services/securityEventService.js';
 
 const router = express.Router();
+const GLOBAL_NAVIGATION_VERSION_KEY = 'global:navigation:version';
+const navigationVersionKey = businessId => `tenant:${businessId}:nav:version`;
+
+async function recordRoleMutation(req, { businessId = null, schemaName = null, roleId, roleName, action }) {
+  await recordSecurityEvent({
+    req,
+    eventType: 'USER_ACCESS_CHANGED',
+    subtype: 'ROLE_OR_PERMISSION_CHANGED',
+    severity: 'WARNING',
+    businessId,
+    schemaName,
+    module: 'core',
+    feature: 'core.roles',
+    action,
+    idempotencyKey: `security:role-access:${roleId}:${randomUUID()}`,
+    details: {
+      targetRoleId: roleId,
+      roleName,
+      changedFields: action === 'create'
+        ? ['role_created', 'permissions']
+        : action === 'delete'
+          ? ['role_deleted', 'permissions']
+          : ['permissions'],
+      actorId: req.user?.userId || req.user?.id,
+      businessId,
+    },
+    notification: businessId && schemaName ? {
+      title: 'Cambio de rol o permisos',
+      message: 'Se modificó la configuración de un rol del negocio.',
+      requiredPermissionGroups: [['core.audit_log', 'core.roles']],
+    } : null,
+  });
+}
 
 // ── Listado de negocios aprovisionados (selector de la página Roles) ──────────
 // GET /api/admin/businesses
@@ -36,6 +73,12 @@ router.post('/roles', async (req, res, next) => {
       `INSERT INTO public.roles (code,name,description,is_system) VALUES ($1,$2,$3,$4) RETURNING *`,
       [code, name, description||null, is_system||false]
     );
+    await recordRoleMutation(req, {
+      roleId: rows[0].id,
+      roleName: rows[0].name,
+      action: 'create',
+    });
+    await incrementCacheVersion(GLOBAL_NAVIGATION_VERSION_KEY);
     res.status(201).json({ ok: true, data: rows[0] });
   } catch (e) { next(e); }
 });
@@ -48,6 +91,13 @@ router.put('/roles/:id', async (req, res, next) => {
       'UPDATE public.roles SET name=$1,description=$2,updated_at=NOW() WHERE id=$3 RETURNING *',
       [name, description||null, req.params.id]
     );
+    if (!rows.length) return res.status(404).json({ ok: false, message: 'Rol no encontrado' });
+    await recordRoleMutation(req, {
+      roleId: rows[0].id,
+      roleName: rows[0].name,
+      action: 'update',
+    });
+    await incrementCacheVersion(GLOBAL_NAVIGATION_VERSION_KEY);
     res.json({ ok: true, data: rows[0] });
   } catch (e) { next(e); }
 });
@@ -55,10 +105,16 @@ router.put('/roles/:id', async (req, res, next) => {
 // DELETE /api/admin/roles/:id
 router.delete('/roles/:id', async (req, res, next) => {
   try {
-    const { rows } = await query('SELECT is_system FROM public.roles WHERE id=$1', [req.params.id]);
+    const { rows } = await query('SELECT id, name, is_system FROM public.roles WHERE id=$1', [req.params.id]);
     if (rows[0]?.is_system)
       return res.status(400).json({ ok: false, message: 'No se puede eliminar un rol del sistema' });
     await query('DELETE FROM public.roles WHERE id=$1', [req.params.id]);
+    await recordRoleMutation(req, {
+      roleId: rows[0].id,
+      roleName: rows[0].name,
+      action: 'delete',
+    });
+    await incrementCacheVersion(GLOBAL_NAVIGATION_VERSION_KEY);
     res.json({ ok: true });
   } catch (e) { next(e); }
 });
@@ -96,16 +152,24 @@ router.get('/tenant-roles', async (req, res, next) => {
     ]);
 
     const modules = mods.map(m => ({ ...m, features: feats.filter(f => f.module_id === m.id) }));
-    const parseP  = p => typeof p === 'string' ? JSON.parse(p) : (p ?? []);
-    res.json({ ok: true, roles: roles.map(r => ({ ...r, permissions: parseP(r.permissions) })), modules });
+    res.json({
+      ok: true,
+      roles: roles.map(r => ({ ...r, permissions: normalizePermissions(r.permissions) })),
+      modules,
+    });
   } catch (e) { next(e); }
 });
 
 // POST /api/admin/tenant-roles
 router.post('/tenant-roles', async (req, res, next) => {
   const { businessId, name, description, permissions } = req.body;
-  if (!businessId || !name)
-    return res.status(400).json({ ok: false, message: 'businessId y name requeridos' });
+  const validation = validatePermissions(permissions);
+  if (!businessId || !name || !validation.valid) {
+    return res.status(400).json({
+      ok: false,
+      message: validation.error || 'businessId, name y permissions requeridos',
+    });
+  }
   try {
     const { rows: biz } = await query('SELECT schema_name FROM public.businesses WHERE id=$1', [businessId]);
     if (!biz.length || !biz[0].schema_name)
@@ -113,8 +177,16 @@ router.post('/tenant-roles', async (req, res, next) => {
     const schema = biz[0].schema_name;
     const { rows } = await query(
       `INSERT INTO "${schema}".roles (name, description, permissions) VALUES ($1,$2,$3) RETURNING *`,
-      [name, description || null, JSON.stringify(permissions || [])]
+      [name, description || null, JSON.stringify(validation.permissions)]
     );
+    await recordRoleMutation(req, {
+      businessId,
+      schemaName: schema,
+      roleId: rows[0].id,
+      roleName: rows[0].name,
+      action: 'create',
+    });
+    await incrementCacheVersion(navigationVersionKey(businessId));
     res.status(201).json({ ok: true, data: rows[0] });
   } catch (e) { next(e); }
 });
@@ -122,8 +194,13 @@ router.post('/tenant-roles', async (req, res, next) => {
 // PUT /api/admin/tenant-roles/:id
 router.put('/tenant-roles/:id', async (req, res, next) => {
   const { businessId, name, description, permissions } = req.body;
-  if (!businessId || !name)
-    return res.status(400).json({ ok: false, message: 'businessId y name requeridos' });
+  const validation = validatePermissions(permissions);
+  if (!businessId || !name || !validation.valid) {
+    return res.status(400).json({
+      ok: false,
+      message: validation.error || 'businessId, name y permissions requeridos',
+    });
+  }
   try {
     const { rows: biz } = await query('SELECT schema_name FROM public.businesses WHERE id=$1', [businessId]);
     if (!biz.length || !biz[0].schema_name)
@@ -131,9 +208,17 @@ router.put('/tenant-roles/:id', async (req, res, next) => {
     const schema = biz[0].schema_name;
     const { rows } = await query(
       `UPDATE "${schema}".roles SET name=$1, description=$2, permissions=$3 WHERE id=$4 RETURNING *`,
-      [name, description || null, JSON.stringify(permissions || []), req.params.id]
+      [name, description || null, JSON.stringify(validation.permissions), req.params.id]
     );
     if (!rows.length) return res.status(404).json({ ok: false, message: 'Rol no encontrado' });
+    await recordRoleMutation(req, {
+      businessId,
+      schemaName: schema,
+      roleId: rows[0].id,
+      roleName: rows[0].name,
+      action: 'update',
+    });
+    await incrementCacheVersion(navigationVersionKey(businessId));
     res.json({ ok: true, data: rows[0] });
   } catch (e) { next(e); }
 });
@@ -147,8 +232,19 @@ router.delete('/tenant-roles/:id', async (req, res, next) => {
     if (!biz.length || !biz[0].schema_name)
       return res.status(404).json({ ok: false, message: 'Negocio no encontrado' });
     const schema = biz[0].schema_name;
-    const { rows } = await query(`DELETE FROM "${schema}".roles WHERE id=$1 RETURNING id`, [req.params.id]);
+    const { rows } = await query(
+      `DELETE FROM "${schema}".roles WHERE id=$1 RETURNING id, name`,
+      [req.params.id]
+    );
     if (!rows.length) return res.status(404).json({ ok: false, message: 'Rol no encontrado' });
+    await recordRoleMutation(req, {
+      businessId,
+      schemaName: schema,
+      roleId: rows[0].id,
+      roleName: rows[0].name,
+      action: 'delete',
+    });
+    await incrementCacheVersion(navigationVersionKey(businessId));
     res.json({ ok: true });
   } catch (e) { next(e); }
 });

@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+platform_einvoices,6,3,0,3,0,omitida por dependencias/trigger,"Omitida por FK a billing_history, cuyos registros dependen de subscriptions."

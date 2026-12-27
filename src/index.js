@@ -7,10 +7,12 @@ import pool from './config/database.js';
 import env from './config/env.js';
 import logger from './utils/logger.js';
 import { migrateControlPlane } from './db/migrate.js';
-import { migrateTenant } from './db/migrate.js';
 import { initSocket } from './socket.js';
+import { startInboxJobs } from './jobs/inboxJobs.js';
 
 const PORT = env.port;
+let httpServer;
+let shutdownStarted = false;
 
 const startServer = async () => {
   try {
@@ -22,22 +24,28 @@ const startServer = async () => {
     logger.info('Running control-plane migrations...');
     await migrateControlPlane();
     logger.info('Control-plane migrations completed');
-
-    // Obtener todos los tenants activos
-    const tenants = await pool.query(
-      `SELECT schema_name FROM public.businesses WHERE is_active = true AND schema_name IS NOT NULL`
-    );
-    for (const row of tenants.rows) {
-      try {
-        await migrateTenant(row.schema_name);
-      } catch (err) {
-        logger.error(`Error migrando tenant ${row.schema_name}:`, err.message);
-      }
+    const securityEventsCheck = await pool.query(`
+      SELECT to_regclass('public.security_events') AS table_name,
+             count(*) AS index_count
+      FROM pg_indexes
+      WHERE schemaname = 'public'
+        AND tablename = 'security_events'
+    `);
+    const securityEvents = securityEventsCheck.rows[0];
+    if (
+      !securityEvents.table_name ||
+      Number(securityEvents.index_count) < 4
+    ) {
+      throw new Error('Security events table or required indexes are missing');
     }
+    logger.info('Security events table and indexes verified');
+
+    logger.info('Tenant migrations are not run at application startup');
 
     // Attach Socket.io to the HTTP server
-    const httpServer = createServer(app);
+    httpServer = createServer(app);
     initSocket(httpServer);
+    startInboxJobs();
 
     // Start server
     httpServer.listen(PORT, () => {
@@ -59,21 +67,36 @@ const startServer = async () => {
   }
 };
 
-process.on('uncaughtException', (err) => {
-  logger.error({ err: err.message }, '[PROCESS] uncaughtException — servidor sigue corriendo');
-  console.error('[PROCESS] uncaughtException:', err.message);
+process.on('uncaughtException', err => {
+  logger.error({ err }, '[PROCESS] uncaughtException — servidor sigue corriendo');
+  console.error('[PROCESS] uncaughtException:', err);
 });
 
-process.on('unhandledRejection', (reason) => {
-  const msg = reason instanceof Error ? reason.message : String(reason);
-  logger.error({ err: msg }, '[PROCESS] unhandledRejection — servidor sigue corriendo');
-  console.error('[PROCESS] unhandledRejection:', msg);
+process.on('unhandledRejection', reason => {
+  const error = reason instanceof Error ? reason : new Error(String(reason));
+  logger.error({ err: error }, '[PROCESS] unhandledRejection — servidor sigue corriendo');
+  console.error('[PROCESS] unhandledRejection:', reason);
 });
 
-process.on('SIGINT', async () => {
-  logger.info('Shutting down gracefully...');
-  await pool.end();
-  process.exit(0);
-});
+const shutdown = signal => {
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+  logger.info({ signal }, 'Shutting down gracefully...');
+
+  const closeHttpServer = httpServer?.listening
+    ? new Promise(resolve => httpServer.close(resolve))
+    : Promise.resolve();
+
+  closeHttpServer
+    .then(() => pool.end())
+    .then(() => process.exit(0))
+    .catch(error => {
+      logger.error({ err: error }, 'Graceful shutdown failed');
+      process.exit(1);
+    });
+};
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 startServer();

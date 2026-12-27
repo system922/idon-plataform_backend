@@ -1,0 +1,9 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,business_registration_request_features,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,business_registration_request_features,request_id,uuid,uuid,NO,,NO,,NEVER
+production,business_registration_request_features,feature_id,uuid,uuid,NO,,NO,,NEVER
+production,business_registration_request_features,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,business_registration_request_features,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,business_registration_request_features,request_id,uuid,uuid,NO,,NO,,NEVER
+development,business_registration_request_features,feature_id,uuid,uuid,NO,,NO,,NEVER
+development,business_registration_request_features,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER

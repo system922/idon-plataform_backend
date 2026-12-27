@@ -1,0 +1,5 @@
+schema_name,proname,arguments,language,prosecdef
+tenant_caelum_coffee,get_next_order_number,p_date date,plpgsql,false
+tenant_caelum_coffee,get_next_order_number,,plpgsql,false
+tenant_caelum_coffee,next_daily_order_number,,plpgsql,false
+tenant_caelum_coffee,update_updated_at_column,,plpgsql,false

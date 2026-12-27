@@ -6,15 +6,15 @@ import { successResponse, errorResponse } from '../utils/response.js';
 // GET /api/navigation/menu-level3
 export const getNavigationMenuLevel3Controller = async (req, res, next) => {
   try {
-    // Preferir siempre obtener del JWT, pero permitir fallback por headers
-    const { businessId, userId, schemaName } = req.user;
-    const schema = schemaName || req.headers['x-db-name'];
+    const businessId = req.businessId || req.user.businessId;
+    const { userId } = req.user;
+    const schema = req.schemaName || req.user.schemaName;
 
     if (!businessId || !userId) {
       return res.status(401).json(errorResponse('User context required', 401));
     }
     if (!schema) {
-      return res.status(400).json(errorResponse('Schema (X-DB-Name) required', 400));
+      return res.status(400).json(errorResponse('Business schema required', 400));
     }
 
     // Obtener menú nivel 3

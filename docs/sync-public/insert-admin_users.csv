@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+admin_users,2,1,2,3,0,copiada,Filas productivas insertadas; insert on conflict do nothing

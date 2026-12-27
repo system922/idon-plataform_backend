@@ -16,6 +16,9 @@ import fiscalRoutes          from './routes/fiscalRoutes.js';
 import auditLogRoutes        from './routes/auditLogRoutes.js';
 import securityRoutes        from './routes/security.js';
 import usersRoutes           from './routes/users.js';
+import branchesRoutes        from './routes/branches.js';
+import businessUsersRoutes   from './routes/businessUsers.js';
+import ownerTreeRoutes       from './routes/ownerTree.js';
 import cashRegisterRoutes    from './routes/cashRegister.js';
 import businessStatusRoutes  from './routes/businessStatus.js';
 import businessTypeRoutes_r  from './routes/businessTypeRoutes.js';
@@ -48,6 +51,7 @@ import adminVersionsRoutes from './routes/admin/versions.js';
 import catalogRoutes         from './routes/catalog.js';
 import navigationRoutes      from './routes/navigation.js';
 import notificationsAdminRoutes from './routes/notificationsAdmin.js';
+import internalRoutes from './routes/internal.js';
 import subscriptionRoutes    from './routes/subscription.js';
 
 import roleRoutes            from './routes/roleRoutes.js';
@@ -55,6 +59,7 @@ import fiscalConfigRoutes    from './routes/fiscalConfigRoutes.js';
 import businessOwnersRoutes  from './routes/businessOwners.js';
 import CustomersRoutes       from './routes/customers.js';
 import productosRoutes       from './routes/productos.js';
+import waterDistributionRoutes from './routes/waterDistribution.js';
 import posGeneralRoutes from './routes/posGeneral.js';
 import categoriesRoutes      from './routes/categoriesRoutes.js';
 import ordenesRoutes         from './routes/ordenes.js';
@@ -75,6 +80,8 @@ import suppliersRoutes       from './routes/suppliersRoutes.js';
 import recipesRoutes         from './routes/recipesRoutes.js';
 import rawMateriaPrimaRoutes from './routes/rawMaterials.js';
 import employeesRoutes       from './routes/employeesRoutes.js';
+import employeeSchedulesRoutes from './routes/employeeSchedulesRoutes.js';
+import employeeLeavesRoutes from './routes/employeeLeavesRoutes.js';
 import attendanceRoutes      from './routes/attendanceRoutes.js';
 import payrollRoutes         from './routes/payrollRoutes.js';
 import expensesCategoriesRoutes from './routes/expensesCategoriesRoutes.js';
@@ -86,8 +93,13 @@ import accountingPayableRoutes     from './routes/accountingPayable.js';
 import pushRoutes                 from './routes/pushRoutes.js';
 import scheduledNotificationsRoutes from './routes/scheduledNotificationsRoutes.js';
 import notificationsEmailRoutes   from './routes/notificationsEmailRoutes.js';
+import inboxRoutes                from './routes/inboxRoutes.js';
 import purchaseOrdersRoutes from './routes/purchaseOrders.js';
 import purchaseReceiptsRoutes from './routes/purchaseReceipts.js';
+import warehousesRoutes from './routes/warehouses.js';
+import stockTransfersRoutes from './routes/stockTransfers.js';
+import productionRoutes from './routes/production.js';
+import treasuryRoutes from './routes/treasuryRoutes.js';
 
 import idonNewsRoutes         from './routes/idonNewsRoutes.js';
 
@@ -114,8 +126,15 @@ import planPagosOrtodonciaRoutes from './routes/odontologia/planPagosOrtodonciaR
 import cuotasOrtodonciaRoutes from './routes/odontologia/cuotasOrtodonciaRoutes.js';
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
-import { authMiddleware, businessContextMiddleware, adminMiddleware } from './middleware/auth.js';
+import {
+  authMiddleware,
+  businessContextMiddleware,
+  branchContextMiddleware,
+  adminMiddleware
+} from './middleware/auth.js';
+import limitInboxConcurrency from './middleware/limitInboxConcurrency.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { cookieCsrfMiddleware } from './middleware/cookieCsrf.js';
 
 
 const app = express();
@@ -132,16 +151,46 @@ const corsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-business-id', 'x-db-name'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'x-idon-request',
+    'x-business-id',
+    'x-owner-context',
+    'x-db-name',
+    'x-branch-id',
+    'x-emission-point-id',
+    'Idempotency-Key',
+    'idempotency-key',
+  ],
 };
 app.use(cors(corsOptions));
 app.use(cookieParser());
+app.use(cookieCsrfMiddleware);
 app.options('*', cors(corsOptions));
-app.use((req, res, next) => { logger.info(`${req.method} ${req.path}`); next(); });
+app.use((req, res, next) => {
+  if (req.path === '/health') return next();
+
+  const startedAt = Date.now();
+  const requestUrl = req.originalUrl;
+  res.on('finish', () => {
+    const durationMs = Date.now() - startedAt;
+    if (res.statusCode >= 400 || durationMs >= 750) {
+      logger.warn({
+        method: req.method,
+        path: requestUrl,
+        status: res.statusCode,
+        durationMs,
+      }, 'HTTP request requires attention');
+    }
+  });
+  next();
+});
 
 // ─── Middleware groups ────────────────────────────────────────────────────────
 const auth         = [authMiddleware];
 const authBusiness = [authMiddleware, businessContextMiddleware];
+const authBusinessBranch = [...authBusiness, branchContextMiddleware];
 const authAdmin    = [authMiddleware, adminMiddleware];
 
 // ─── Health check ─────────────────────────────────────────────────────────────
@@ -153,8 +202,9 @@ app.use('/api/register',        registerRoutes);
 app.use('/api/catalog',         catalogRoutes);
 app.use('/api/business-types',  businessTypeRoutes_r);
 app.use('/api/security',        securityRoutes);
-app.use('/api/audit-log',       auditLogRoutes);
+app.use('/api/audit-log',       ...authBusiness, auditLogRoutes);
 app.use('/api/business-owners', businessOwnersRoutes);
+app.use('/api/owner',          ...auth, ownerTreeRoutes);
 app.use('/api/blog',            blogRoutes);
 
 // ─── Rutas de negocio por WhatsApp ─────────────────────────────────────────────
@@ -173,24 +223,31 @@ app.use('/api/payphone', payphoneRoutes);
 app.use('/api/settings',            ...authBusiness, posSettingsRoutes);
 app.use('/api/core/roles',          ...authBusiness, roleRoutes);
 app.use('/api/core/users',          ...authBusiness, usersRoutes);
-app.use('/api/pos/cash-register',   ...authBusiness, cashRegisterRoutes);
+// Owner authorization is scoped inside these admin routers, never globally here.
+app.use('/api/branches',            ...authBusiness, branchesRoutes);
+app.use('/api/warehouses',          ...authBusiness, warehousesRoutes);
+app.use('/api/users',               ...authBusiness, businessUsersRoutes);
+app.use('/api/pos/cash-register',   ...authBusinessBranch, cashRegisterRoutes);
 
 
 app.use('/api/navigation',          ...authBusiness, navigationRoutes);
 app.use('/api/subscriptions',       ...authBusiness, subscriptionRoutes);
-app.use('/api/customers',           ...authBusiness, CustomersRoutes);
+app.use('/api/customers',           ...authBusinessBranch, CustomersRoutes);
 app.use('/api/products',            ...authBusiness, productosRoutes);
 app.use('/api/productos',           ...authBusiness, productosRoutes);
+app.use('/api/water-distribution',  ...authBusiness, waterDistributionRoutes);
 app.use('/api/pos-general',         ...authBusiness, posGeneralRoutes);
 app.use('/api/categories',            ...authBusiness, categoriesRoutes);
 
 app.use('/api/graphs',                ...authBusiness, graphRoutes);
-app.use('/api/inventory',             ...authBusiness, inventoryRoutes);
+app.use('/api/inventory',             ...authBusinessBranch, inventoryRoutes);
 // Incluye gestión de proveedores y precios/historiales por proveedor.
 app.use('/api/suppliers',             ...authBusiness, suppliersRoutes);
 app.use('/api/recipes',               ...authBusiness, recipesRoutes);
 app.use('/api/raw-materials',         ...authBusiness, rawMateriaPrimaRoutes);
 app.use('/api/employees',             ...authBusiness, employeesRoutes);
+app.use('/api/employee-schedules',    ...authBusiness, employeeSchedulesRoutes);
+app.use('/api/employee-leaves',       ...authBusiness, employeeLeavesRoutes);
 app.use('/api/attendance',            ...authBusiness, attendanceRoutes);
 app.use('/api/payroll',               ...authBusiness, payrollRoutes);
 app.use('/api/ordenes',               ...authBusiness, ordenesRoutes);
@@ -198,12 +255,16 @@ app.use('/api/retail',                ...authBusiness, retailRoutes);
 app.use('/api/discounts',             ...authBusiness, discountsRoutes);
 app.use('/api/crm',                   ...authBusiness, crmRoutes);
 app.use('/api/dashboard',             ...authBusiness, dashboardRouter);
-app.use('/api/accounting',            ...authBusiness, accountingRoutes);
-app.use('/api/accounting-receivable', ...authBusiness, accountingReceivableRoutes);
-app.use('/api/accounting-payable',    ...authBusiness, accountingPayableRoutes);
+app.use('/api/accounting',            ...authBusinessBranch, accountingRoutes);
+app.use('/api/accounting-receivable', ...authBusinessBranch, accountingReceivableRoutes);
+app.use('/api/accounting-payable',    ...authBusinessBranch, accountingPayableRoutes);
+app.use('/api/inbox',                 ...auth, limitInboxConcurrency, businessContextMiddleware, inboxRoutes);
 app.use('/api/notifications',         ...authBusiness, notificationsEmailRoutes);
 app.use('/api/purchase-orders',       ...authBusiness, purchaseOrdersRoutes);
 app.use('/api/purchase-receipts',     ...authBusiness, purchaseReceiptsRoutes);
+app.use('/api/stock-transfers',       ...authBusinessBranch, stockTransfersRoutes);
+app.use('/api/production',            ...authBusinessBranch, productionRoutes);
+app.use('/api/treasury',              ...authBusiness, treasuryRoutes);
 
 app.use('/api/admin/idon-news',       idonNewsRoutes);
 app.use('/api/admin/IdonNews',        idonNewsRoutes);
@@ -214,10 +275,10 @@ app.use('/api/einvoicing',          ...authBusiness, einvoicingRoutes);
 app.use('/api/business',            ...authBusiness, businessRoutes);
 app.use('/api/sales',               ...authBusiness, salesRouter);
 app.use('/api/purchases',           ...authBusiness, purchasesRouter);
-app.use('/api/expenses',            ...authBusiness, expensesRoutes);
+app.use('/api/expenses',            ...authBusinessBranch, expensesRoutes);
 app.use('/api/expense-categories', ...authBusiness, expensesCategoriesRoutes);
 app.use('/api/hours',               ...authBusiness, hoursRouter);
-app.use('/api/business-status',     ...auth,         businessStatusRoutes);
+app.use('/api/business-status',     ...authBusiness, businessStatusRoutes);
 
 
 // ============================================================
@@ -265,6 +326,7 @@ app.use('/api/admin/business-types',  ...authAdmin, adminbusinessTypesRoutes);  
 
 app.use('/api/admin/fiscal-config',   ...authAdmin, fiscalConfigRoutes);  // Global  → Config Fiscal
 app.use('/api/notifications-admin',   ...authAdmin, notificationsAdminRoutes);
+app.use('/api/internal',              ...authAdmin, internalRoutes);
 
 // Push + scheduled — must be AFTER admin routes so /api/admin/* isn't intercepted by businessContextMiddleware
 app.use('/api',                       ...authBusiness, pushRoutes);

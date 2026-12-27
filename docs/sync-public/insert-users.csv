@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+users,7,4,5,9,0,parcial/aditiva,Insercion aditiva; filas restantes existentes o en conflicto se preservaron. insert on conflict do nothing

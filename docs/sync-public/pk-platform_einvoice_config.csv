@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,platform_einvoice_config,true,true,id
+development,platform_einvoice_config,true,true,id

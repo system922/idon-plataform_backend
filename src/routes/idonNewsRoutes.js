@@ -138,17 +138,24 @@ router.get('/active', async (req, res, next) => {
         n.id,
         n.title,
         n.content,
-        n.type,
-        n.icon,
+        to_jsonb(n)->>'type' AS type,
+        to_jsonb(n)->>'icon' AS icon,
         n.image_url,
-        n.is_highlight,
+        COALESCE((to_jsonb(n)->>'is_highlight')::boolean, false) AS is_highlight,
         n.created_at,
-        n.priority
+        COALESCE((to_jsonb(n)->>'priority')::integer, 0) AS priority
       FROM public.idon_news n
       WHERE n.is_active = true
-        AND (n.ends_at IS NULL OR n.ends_at > NOW())
-        AND n.starts_at <= NOW()
-      ORDER BY n.priority DESC, n.created_at DESC
+        AND (
+          NOT (to_jsonb(n) ? 'ends_at')
+          OR to_jsonb(n)->>'ends_at' IS NULL
+          OR (to_jsonb(n)->>'ends_at')::timestamptz > NOW()
+        )
+        AND (
+          NOT (to_jsonb(n) ? 'starts_at')
+          OR (to_jsonb(n)->>'starts_at')::timestamptz <= NOW()
+        )
+      ORDER BY COALESCE((to_jsonb(n)->>'priority')::integer, 0) DESC, n.created_at DESC
       LIMIT 20
     `);
     

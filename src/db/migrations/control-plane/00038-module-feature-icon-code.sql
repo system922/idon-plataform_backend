@@ -1,0 +1,5 @@
+ALTER TABLE public.modules
+  ADD COLUMN IF NOT EXISTS icon_code VARCHAR(100);
+
+ALTER TABLE public.features
+  ADD COLUMN IF NOT EXISTS icon_code VARCHAR(100);

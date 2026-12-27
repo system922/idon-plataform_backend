@@ -1,0 +1,3 @@
+business_id,business_name,user_id,user_email,role_id,role_code,is_owner,is_active,cambio_en_esta_tarea
+7d90b4fc-baf0-4af0-8633-886cdcfabb3b,SYSTEM DESIGN,569e513c-fb8c-47af-a7e9-68e9e04c8283,p03983067@gmail.com,89bb6875-2464-4572-80de-5155237d12b1,manager,true,true,false
+7d90b4fc-baf0-4af0-8633-886cdcfabb3b,SYSTEM DESIGN,c13c57f0-bed7-4ad3-b727-ce8e23a5d9d4,system.design.ec@gmail.com,b7e967ad-c53e-4c02-a949-ec56e9b8dd09,owner,true,true,true

@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+idon_news,7,7,0,7,0,equivalente existente; PK incompatible,"PK incompatible (UUID en prod, int4 en dev); las 7 filas coinciden por columnas comunes, sin insertar duplicados."

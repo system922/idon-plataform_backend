@@ -1,0 +1,10 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+development,subscription_change_history,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,subscription_change_history,business_id,uuid,uuid,YES,,NO,,NEVER
+development,subscription_change_history,subscription_id,uuid,uuid,NO,,NO,,NEVER
+development,subscription_change_history,entity_type,varchar,character varying,NO,,NO,,NEVER
+development,subscription_change_history,entity_id,uuid,uuid,YES,,NO,,NEVER
+development,subscription_change_history,event_type,varchar,character varying,NO,,NO,,NEVER
+development,subscription_change_history,previous_data,jsonb,jsonb,YES,,NO,,NEVER
+development,subscription_change_history,current_data,jsonb,jsonb,YES,,NO,,NEVER
+development,subscription_change_history,created_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER

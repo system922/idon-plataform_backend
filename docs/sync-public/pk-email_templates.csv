@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,email_templates,true,true,type
+development,email_templates,true,true,type

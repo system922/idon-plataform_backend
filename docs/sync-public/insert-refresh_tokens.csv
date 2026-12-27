@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+refresh_tokens,15,14,15,29,0,copiada,15 filas insertadas; timestamp sin zona convertido a timestamptz en ambas sesiones GMT. Columnas solo de prod omitidas; columnas exclusivas de dev conservadas.

@@ -1,0 +1,17 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,email_templates,type,varchar,character varying,NO,,NO,,NEVER
+production,email_templates,label,varchar,character varying,NO,,NO,,NEVER
+production,email_templates,description,text,text,YES,,NO,,NEVER
+production,email_templates,body,text,text,NO,,NO,,NEVER
+production,email_templates,variables,_text,ARRAY,NO,'{}'::text[],NO,,NEVER
+production,email_templates,is_active,bool,boolean,NO,true,NO,,NEVER
+production,email_templates,updated_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+production,email_templates,subject,varchar,character varying,NO,''::character varying,NO,,NEVER
+development,email_templates,type,varchar,character varying,NO,,NO,,NEVER
+development,email_templates,label,varchar,character varying,NO,,NO,,NEVER
+development,email_templates,description,text,text,YES,,NO,,NEVER
+development,email_templates,body,text,text,NO,,NO,,NEVER
+development,email_templates,variables,_text,ARRAY,NO,'{}'::text[],NO,,NEVER
+development,email_templates,is_active,bool,boolean,NO,true,NO,,NEVER
+development,email_templates,updated_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+development,email_templates,subject,varchar,character varying,NO,''::character varying,NO,,NEVER

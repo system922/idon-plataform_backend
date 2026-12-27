@@ -1,0 +1,9 @@
+environment,table_name,is_primary,is_unique,columns
+production,business_owners,true,true,id
+production,business_owners,false,true,user_id
+production,business_owners,false,true,email
+production,business_owners,false,true,document_number
+development,business_owners,true,true,id
+development,business_owners,false,true,user_id
+development,business_owners,false,true,email
+development,business_owners,false,true,document_number

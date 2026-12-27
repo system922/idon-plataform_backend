@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+business_users,7,1,7,8,0,copiada,7/7 filas insertadas tras resolver role_id por code y user_id por email; no se modificaron filas existentes.

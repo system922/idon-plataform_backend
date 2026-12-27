@@ -157,6 +157,7 @@ export const create = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'plan_pagos_ortodoncia',
         action: 'CREATE',
         record_id: plan.id,
@@ -222,6 +223,7 @@ export const update = async (req, res) => {
       if (camposCambiados.length > 0) {
         await auditLogService.createAuditLog(schema, {
           user_id: userId,
+          branch_id: req.user?.branchId || null,
           table_name: 'plan_pagos_ortodoncia',
           action: 'UPDATE',
           record_id: plan.id,
@@ -282,6 +284,7 @@ export const remove = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'plan_pagos_ortodoncia',
         action: 'DELETE',
         record_id: id,
@@ -373,6 +376,7 @@ export const registrarPago = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'cuotas_ortodoncia',
         action: 'UPDATE',
         record_id: cuota_id,
@@ -422,6 +426,7 @@ export const generarCuotas = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'cuotas_ortodoncia',
         action: 'CREATE',
         record_id: id,

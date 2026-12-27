@@ -1,0 +1,2 @@
+table_name,column_name,seq_last_value,max_id,alignment_status,difference,status
+PARTIAL,NOT_RECONCILED_FROM_PG_SEQUENCES,,,,,Requires pg_sequences last_value and owner mapping

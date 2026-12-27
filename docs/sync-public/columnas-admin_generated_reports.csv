@@ -1,0 +1,21 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,admin_generated_reports,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,admin_generated_reports,name,varchar,character varying,NO,,NO,,NEVER
+production,admin_generated_reports,report_type,varchar,character varying,NO,,NO,,NEVER
+production,admin_generated_reports,format,varchar,character varying,NO,,NO,,NEVER
+production,admin_generated_reports,status,varchar,character varying,NO,'completed'::character varying,NO,,NEVER
+production,admin_generated_reports,row_count,int4,integer,NO,0,NO,,NEVER
+production,admin_generated_reports,params,jsonb,jsonb,NO,'{}'::jsonb,NO,,NEVER
+production,admin_generated_reports,report_data,jsonb,jsonb,NO,'[]'::jsonb,NO,,NEVER
+production,admin_generated_reports,created_by,text,text,YES,,NO,,NEVER
+production,admin_generated_reports,created_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+development,admin_generated_reports,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,admin_generated_reports,name,varchar,character varying,NO,,NO,,NEVER
+development,admin_generated_reports,report_type,varchar,character varying,NO,,NO,,NEVER
+development,admin_generated_reports,format,varchar,character varying,NO,,NO,,NEVER
+development,admin_generated_reports,status,varchar,character varying,NO,'completed'::character varying,NO,,NEVER
+development,admin_generated_reports,row_count,int4,integer,NO,0,NO,,NEVER
+development,admin_generated_reports,params,jsonb,jsonb,NO,'{}'::jsonb,NO,,NEVER
+development,admin_generated_reports,report_data,jsonb,jsonb,NO,'[]'::jsonb,NO,,NEVER
+development,admin_generated_reports,created_by,text,text,YES,,NO,,NEVER
+development,admin_generated_reports,created_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER

@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+business_registration_request_features,71,0,71,71,0,copiada,71/71 filas insertadas; FKs de solicitud y funcionalidad validadas/remapeadas.

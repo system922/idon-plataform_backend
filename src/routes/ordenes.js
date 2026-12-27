@@ -1,18 +1,107 @@
 import express from 'express';
+import { createHash, randomUUID } from 'node:crypto';
 import { query, getClient } from '../config/database.js';
-import { getSchemaName } from '../utils/tenantHelper.js';
+import { getSchemaName, resolveTenantContext } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
-import { emitToBusiness } from '../socket.js';
+import {
+  emitToBranch,
+  emitToBusiness,
+  emitToEmissionPoint,
+} from '../socket.js';
+import {
+  acquireLock,
+  hashIdentifier,
+  releaseLock,
+} from '../utils/rateLimit.js';
+import { invalidateFinancialCaches } from '../utils/financialCache.js';
+import { cashContextMiddleware } from '../middleware/cashContext.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
+import {
+  appendSalesScopeConditions,
+  resolveSalesReadScope,
+} from '../utils/salesReadScope.js';
+import {
+  claimOrders,
+  confirmOrderPrinted,
+  failOrderPrinting,
+  listAmbiguousOrders,
+  listUnprintedOrders,
+  markOrderPrinting,
+  resolveAmbiguousOrder,
+} from '../services/orderPrintService.js';
+import { requireTenantRoleAdmin } from '../middleware/requireFeatureAction.js';
+import { requirePrintAccess } from '../middleware/requirePrintAccess.js';
+import { validateCustomerCreditVoucher, redeemCustomerCreditVoucher, hashCustomerCreditVoucherCode } from '../services/customerCreditVoucherService.js';
 
 const router = express.Router();
+
+function emitOrderBranchEvent(businessId, order, event, payload) {
+  if (order?.branch_id != null) {
+    emitToBranch(businessId, order.branch_id, event, payload);
+  } else {
+    emitToBusiness(businessId, event, payload);
+  }
+}
+
+function emitOrderReadyEvent(businessId, order, payload) {
+  if (order?.emission_point_id != null) {
+    emitToEmissionPoint(businessId, order.emission_point_id, 'order_ready', payload);
+  } else {
+    emitOrderBranchEvent(businessId, order, 'order_ready', payload);
+  }
+}
+
+function containsCreditVoucherPayment(req) {
+  return String(req.body?.payment_method || '').toLowerCase() === 'credit_voucher' ||
+    (Array.isArray(req.body?.payments) &&
+      req.body.payments.some(payment =>
+        String(payment?.method || '').toLowerCase() === 'credit_voucher'
+      ));
+}
+
+function requireVoucherCheckoutPermission(req, res, next) {
+  if (!containsCreditVoucherPayment(req)) return next();
+  return requireFeatureAction('pos.sales', 'create')(req, res, next);
+}
+
+function calculateVoucherSaleTotal(order, discountValue, requestedSaleTotal) {
+  const grossTotal = Number(order.total);
+  const discount = discountValue == null || discountValue === ''
+    ? Number(order.discount_amount || 0)
+    : Number(discountValue);
+  if (!Number.isFinite(grossTotal) || grossTotal <= 0 ||
+      !Number.isFinite(discount) || discount < 0 || discount > grossTotal) {
+    const error = new Error('El total o descuento de la orden no es válido');
+    error.status = 400;
+    throw error;
+  }
+  const saleTotal = Math.round((grossTotal - discount + Number.EPSILON) * 100) / 100;
+  if (saleTotal <= 0) {
+    const error = new Error('El total de venta debe ser mayor que cero');
+    error.status = 400;
+    throw error;
+  }
+  if (requestedSaleTotal != null &&
+      Math.abs(Number(requestedSaleTotal) - saleTotal) > 0.001) {
+    const error = new Error('El total enviado no coincide con el total neto de la orden');
+    error.status = 409;
+    throw error;
+  }
+  return { grossTotal, discount, saleTotal };
+}
 
 /**
  * POST /api/ordenes
  * Crea una nueva orden POS con numeración diaria (USANDO FUNCIÓN DE BD)
  * Guarda todos los datos del item en pos_order_items (unit_price, tax_rate, iva_amount, line_total, product_name)
  */
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware,
+  requireFeatureAction('orders.create', 'create'),
+  cashContextMiddleware,
+  async (req, res) => {
   const client = await getClient();
+  let lock;
+  let lockKey;
   try {
     const schema = await getSchemaName(req);
     if (!schema) {
@@ -32,6 +121,18 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'La orden debe tener al menos un ítem' });
     }
 
+    const datePrefix = new Date()
+      .toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' })
+      .replace(/-/g, '')
+      .slice(2);
+    lockKey = `lock:tenant:${req.businessId}:order-number:${hashIdentifier(datePrefix)}`;
+    lock = await acquireLock(lockKey, 30);
+    if (!lock.acquired) {
+      return res.status(409).json({
+        error: 'La generación del número de orden está en curso',
+      });
+    }
+
     await client.query('BEGIN');
 
     // Obtener siguiente número
@@ -39,8 +140,23 @@ router.post('/', authMiddleware, async (req, res) => {
       SELECT ${schema}.get_next_order_number() as next_number
     `);
     
-    const dailyNumber = counterResult.rows[0].next_number;
-    const datePrefix = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' }).replace(/-/g, '').slice(2);
+    let dailyNumber = Number(counterResult.rows[0].next_number);
+    const existingNumberResult = await client.query(
+      `SELECT COALESCE(MAX(SUBSTRING(order_number FROM 8)::INTEGER), 0) AS max_number
+       FROM "${schema}".pos_orders
+       WHERE order_number ~ $1`,
+      [`^${datePrefix}-[0-9]+$`]
+    );
+    const nextAvailableNumber = Number(existingNumberResult.rows[0].max_number) + 1;
+    if (dailyNumber < nextAvailableNumber) {
+      dailyNumber = nextAvailableNumber;
+      await client.query(
+        `UPDATE "${schema}".daily_order_counter
+         SET last_number = GREATEST(last_number, $1)
+         WHERE order_date = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil')::DATE`,
+        [dailyNumber]
+      );
+    }
     const orderNumber = customOrderNumber || `${datePrefix}-${String(dailyNumber).padStart(3, '0')}`;
 
     console.log(`📊 Orden #${orderNumber} generada con función de BD`);
@@ -75,8 +191,9 @@ router.post('/', authMiddleware, async (req, res) => {
       `INSERT INTO "${schema}".pos_orders
          (order_number, order_type, status,
           customer_id, customer_name, mesa_numero,
-          subtotal, tax_amount, total, notes)
-       VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9)
+          subtotal, tax_amount, total, notes, branch_id, emission_point_id,
+          session_id, journey_id, created_by)
+       VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        RETURNING *`,
       [
         orderNumber,
@@ -88,6 +205,11 @@ router.post('/', authMiddleware, async (req, res) => {
         calculatedTax,
         calculatedTotal,
         notas,
+        req.cashSession.branch_id,
+        req.cashSession.emission_point_id,
+        req.cashSessionId,
+        req.cashSession.journey_id,
+        req.user?.userId || req.user?.id,
       ]
     );
 
@@ -126,10 +248,16 @@ router.post('/', authMiddleware, async (req, res) => {
       items: insertedItems,
     };
 
-    const businessId = req.user?.businessId;
+    const businessId = req.businessId || req.user?.businessId;
+    await invalidateFinancialCaches(req.businessId);
     if (businessId) {
-      emitToBusiness(businessId, 'new_order', { ...responsePayload, schema });
-      emitToBusiness(businessId, 'data_changed', { entity: 'orders', action: 'created' });
+      const eventId = randomUUID();
+      emitOrderBranchEvent(businessId, pedido, 'new_order', { id: pedido.id, eventId });
+      emitOrderBranchEvent(businessId, pedido, 'data_changed', {
+        entity: 'orders',
+        action: 'created',
+        eventId,
+      });
     }
 
     res.status(201).json(responsePayload);
@@ -147,6 +275,9 @@ router.post('/', authMiddleware, async (req, res) => {
     res.status(500).json({ error: err.message });
   } finally {
     client.release();
+    if (lock?.acquired && lock.redisAvailable && lockKey) {
+      await releaseLock(lockKey, lock.ownerId);
+    }
   }
 });
 
@@ -159,6 +290,8 @@ router.get('/', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.json([]);
 
     const { status, date, limit = 50 } = req.query;
 
@@ -202,6 +335,14 @@ router.get('/', authMiddleware, async (req, res) => {
       }
     }
 
+    const whereConditions = conditions
+      ? [`(${conditions.replace(/^WHERE\s+/, '')})`]
+      : [];
+    appendSalesScopeConditions(scope, 'o', whereConditions, params);
+    const whereClause = whereConditions.length
+      ? `WHERE ${whereConditions.join(' AND ')}`
+      : '';
+
     const result = await query(
       `SELECT
          o.id, o.order_number,
@@ -234,7 +375,7 @@ router.get('/', authMiddleware, async (req, res) => {
        FROM "${schema}".pos_orders o
        LEFT JOIN "${schema}".pos_order_items i ON i.order_id = o.id
        LEFT JOIN "${schema}".products p ON i.product_id = p.id
-       ${conditions}
+       ${whereClause}
        GROUP BY o.id
        ORDER BY o.created_at DESC
        LIMIT ${parseInt(limit, 10)}`,
@@ -252,49 +393,156 @@ router.get('/', authMiddleware, async (req, res) => {
  * GET /api/ordenes/unprinted
  * Órdenes pendientes recientes que no han sido impresas (para polling de cocina)
  */
-router.get('/unprinted', authMiddleware, async (req, res) => {
+router.get('/unprinted', authMiddleware, requirePrintAccess, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.json([]);
 
-    await query(`
-      ALTER TABLE "${schema}".pos_orders
-      ADD COLUMN IF NOT EXISTS printed BOOLEAN NOT NULL DEFAULT FALSE
-    `);
-
-    const result = await query(
-      `SELECT
-         o.id, o.order_number, o.order_number AS numero_pedido,
-         o.order_type, o.status, o.mesa_numero, o.notes AS notas,
-         o.created_at,
-         COALESCE(
-           json_agg(
-             json_build_object(
-               'id',           i.id,
-               'product_id',   i.product_id,
-               'product_name', COALESCE(i.product_name, p.name),
-               'quantity',     i.quantity,
-               'notes',        i.notes,
-               'paid',         COALESCE(i.paid, false)
-             ) ORDER BY i.created_at
-           ) FILTER (WHERE i.id IS NOT NULL),
-           '[]'::json
-         ) AS items
-       FROM "${schema}".pos_orders o
-       LEFT JOIN "${schema}".pos_order_items i ON i.order_id = o.id
-       LEFT JOIN "${schema}".products p ON i.product_id = p.id
-       WHERE o.printed = FALSE
-         AND o.status NOT IN ('cancelled')
-         AND o.created_at > NOW() - INTERVAL '2 hours'
-       GROUP BY o.id
-       ORDER BY o.created_at ASC
-       LIMIT 20`
-    );
-
-    res.json(result.rows);
+    const rows = await listUnprintedOrders({ schema, scope });
+    res.json(rows);
   } catch (err) {
     console.error('Error en GET /ordenes/unprinted:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/print-ambiguous', authMiddleware, requirePrintAccess, requireTenantRoleAdmin, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.status(403).json({ error: 'Contexto de impresión inválido' });
+    const rows = await listAmbiguousOrders({ schema, scope });
+    res.json(rows);
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+router.post('/print-ambiguous/:orderId/resolve', authMiddleware, requirePrintAccess, requireTenantRoleAdmin, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.status(403).json({ error: 'Contexto de impresión inválido' });
+    const rows = await resolveAmbiguousOrder({
+      schema,
+      orderId: req.params.orderId,
+      attemptId: req.body?.attempt_id,
+      resolvedByUserId: req.user?.userId || req.user?.id,
+      decision: req.body?.decision,
+      reason: req.body?.reason,
+      scope,
+    });
+    if (!rows.length) {
+      return res.status(409).json({ error: 'La resolución no corresponde al estado ambiguo vigente' });
+    }
+    res.json({ success: true, resolution_ids: rows.map(row => row.id) });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+router.post('/print-consumers/register', authMiddleware, requirePrintAccess, async (req, res) => {
+  try {
+    const context = await resolveTenantContext(req);
+    const schema = context.schemaName;
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const userId = req.user?.userId || req.user?.id;
+    const emissionPointIds = Array.isArray(req.body?.emission_point_ids)
+      ? [...new Set(req.body.emission_point_ids.map(Number).filter(Number.isSafeInteger))]
+      : [];
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    if (!userId || emissionPointIds.length === 0 || !name) {
+      return res.status(400).json({
+        error: 'Usuario, nombre, sucursal y puntos de emisión válidos requeridos',
+      });
+    }
+
+    const points = await query(`
+      SELECT ep.id, ep.branch_id, b.active AS branch_active
+        FROM "${schema}".emission_points ep
+        JOIN "${schema}".branches b ON b.id = ep.branch_id
+       WHERE ep.id = ANY($1::integer[])
+         AND ep.active = TRUE
+         AND b.active = TRUE
+    `, [emissionPointIds]);
+    if (points.rows.length !== emissionPointIds.length) {
+      return res.status(403).json({ error: 'Puntos de emisión no autorizados' });
+    }
+    const resolvedBranchIds = [...new Set(points.rows.map(point => Number(point.branch_id)))];
+    if (resolvedBranchIds.length !== 1) {
+      return res.status(403).json({ error: 'Sucursal no autorizada' });
+    }
+    const branchId = resolvedBranchIds[0];
+
+    if (req.user?.isOwner === true) {
+      const ownerMembership = await query(`
+        SELECT 1
+         FROM public.business_users bu
+         WHERE bu.business_id = $1
+          AND bu.user_id = $2
+          AND bu.is_owner = TRUE
+          AND bu.is_active = TRUE
+         LIMIT 1
+      `, [context.businessId, userId]);
+      if (!ownerMembership.rows.length) {
+        return res.status(403).json({ error: 'Sucursal no autorizada' });
+      }
+    } else {
+      const activeSession = await query(`
+        SELECT crs.id
+         FROM "${schema}".cash_register_sessions crs
+         WHERE crs.opened_by = $1
+          AND crs.status = 'open'
+          AND crs.branch_id = $2
+          AND crs.emission_point_id = ANY($3::integer[])
+         LIMIT 1
+      `, [userId, branchId, emissionPointIds]);
+      if (!activeSession.rows.length) {
+        return res.status(403).json({ error: 'Sucursal no autorizada' });
+      }
+    }
+
+    const result = await query(`
+      INSERT INTO "${schema}".print_consumers (
+        user_id, name, branch_id, emission_point_ids, active, revoked_at
+      )
+      VALUES ($1, $2, $3, $4, TRUE, NULL)
+      RETURNING id, user_id, name, branch_id, emission_point_ids, active
+    `, [userId, name, branchId, emissionPointIds]);
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error('Error en POST /ordenes/print-consumers/register:', err);
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+router.post('/print-consumers/:consumerId/revoke', authMiddleware, requirePrintAccess, async (req, res) => {
+  try {
+    const context = await resolveTenantContext(req);
+    const schema = context.schemaName;
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const userId = req.user?.userId || req.user?.id;
+    const result = await query(`
+      UPDATE "${schema}".print_consumers
+         SET active = FALSE,
+             revoked_at = NOW(),
+             updated_at = NOW()
+       WHERE id = $1
+         AND user_id = $2
+         AND active = TRUE
+      RETURNING id
+    `, [req.params.consumerId, userId]);
+    if (!result.rows.length) {
+      return res.status(404).json({ error: 'Estación no encontrada o ya revocada' });
+    }
+    res.json({ success: true, revoked_ids: result.rows.map(row => row.id) });
+  } catch (err) {
+    console.error('Error en POST /ordenes/print-consumers/revoke:', err);
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 
@@ -303,30 +551,111 @@ router.get('/unprinted', authMiddleware, async (req, res) => {
  * Marca órdenes como impresas
  * Body: { order_ids: [uuid, ...] }
  */
-router.post('/mark-printed', authMiddleware, async (req, res) => {
+router.post('/mark-printed', authMiddleware, requirePrintAccess, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
 
-    const { order_ids = [] } = req.body;
-    if (!order_ids.length) return res.json({ success: true, updated: 0 });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.status(403).json({ error: 'Contexto de impresión inválido' });
 
-    await query(`
-      ALTER TABLE "${schema}".pos_orders
-      ADD COLUMN IF NOT EXISTS printed BOOLEAN NOT NULL DEFAULT FALSE
-    `);
-
-    const result = await query(
-      `UPDATE "${schema}".pos_orders SET printed = TRUE
-       WHERE id = ANY($1::uuid[]) AND printed = FALSE
-       RETURNING id`,
-      [order_ids]
-    );
-
-    res.json({ success: true, updated: result.rowCount, claimed_ids: result.rows.map(r => r.id) });
+    const claims = await claimOrders({
+      schema,
+      orderIds: req.body?.order_ids,
+      consumerId: req.body?.consumer_id,
+      userId: req.user?.userId || req.user?.id,
+      scope,
+    });
+    res.json({
+      success: true,
+      updated: claims.length,
+      claimed_ids: claims.map(claim => claim.orderId),
+      claims,
+    });
   } catch (err) {
     console.error('Error en POST /ordenes/mark-printed:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+router.post('/mark-printing', authMiddleware, requirePrintAccess, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.status(403).json({ error: 'Contexto de impresión inválido' });
+
+    const rows = await markOrderPrinting({
+      schema,
+      orderId: req.body?.order_id,
+      consumerId: req.body?.consumer_id,
+      userId: req.user?.userId || req.user?.id,
+      claimToken: req.body?.claim_token,
+      scope,
+    });
+    if (!rows.length) {
+      return res.status(409).json({ error: 'La reclamación ya no es válida' });
+    }
+    res.json({ success: true, updated: rows.length, order_id: rows[0].id });
+  } catch (err) {
+    console.error('Error en POST /ordenes/mark-printing:', err);
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+router.post('/confirm-printed', authMiddleware, requirePrintAccess, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.status(403).json({ error: 'Contexto de impresión inválido' });
+
+    const rows = await confirmOrderPrinted({
+      schema,
+      orderId: req.body?.order_id,
+      consumerId: req.body?.consumer_id,
+      userId: req.user?.userId || req.user?.id,
+      claimToken: req.body?.claim_token,
+      scope,
+    });
+    if (!rows.length) {
+      return res.status(409).json({ error: 'La confirmación no corresponde a la reclamación vigente' });
+    }
+    res.json({ success: true, updated: rows.length, confirmed_ids: rows.map(row => row.id) });
+  } catch (err) {
+    console.error('Error en POST /ordenes/confirm-printed:', err);
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+router.post('/fail-printed', authMiddleware, requirePrintAccess, async (req, res) => {
+  try {
+    const schema = await getSchemaName(req);
+    if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.status(403).json({ error: 'Contexto de impresión inválido' });
+
+    const rows = await failOrderPrinting({
+      schema,
+      orderId: req.body?.order_id,
+      consumerId: req.body?.consumer_id,
+      userId: req.user?.userId || req.user?.id,
+      claimToken: req.body?.claim_token,
+      errorMessage: req.body?.error,
+      scope,
+    });
+    if (!rows.length) {
+      return res.status(409).json({ error: 'El fallo no corresponde a la reclamación vigente' });
+    }
+    res.json({
+      success: true,
+      updated: rows.length,
+      status: rows[0].print_status,
+      retry_count: rows[0].print_retry_count,
+    });
+  } catch (err) {
+    console.error('Error en POST /ordenes/fail-printed:', err);
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 
@@ -338,8 +667,13 @@ router.get('/:id', authMiddleware, async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await resolveSalesReadScope(req, schema);
+    if (!scope.allowed) return res.status(404).json({ error: 'Orden no encontrada' });
 
     const { id } = req.params;
+    const conditions = ['o.id = $1'];
+    const params = [id];
+    appendSalesScopeConditions(scope, 'o', conditions, params);
 
     const result = await query(
       `SELECT
@@ -366,9 +700,9 @@ router.get('/:id', authMiddleware, async (req, res) => {
        FROM "${schema}".pos_orders o
        LEFT JOIN "${schema}".pos_order_items i ON i.order_id = o.id
        LEFT JOIN "${schema}".products p ON i.product_id = p.id
-       WHERE o.id = $1
+       WHERE ${conditions.join(' AND ')}
        GROUP BY o.id`,
-      [id]
+      params
     );
 
     if (result.rows.length === 0) {
@@ -382,12 +716,62 @@ router.get('/:id', authMiddleware, async (req, res) => {
   }
 });
 
+router.post(
+  '/credit-vouchers/validate',
+  authMiddleware,
+  requireFeatureAction('pos.sales', 'create'),
+  async (req, res) => {
+    try {
+      const schema = await getSchemaName(req);
+      if (!schema) return res.status(400).json({ error: 'Business context required' });
+      const orderId = req.body?.order_id;
+      if (!orderId) return res.status(400).json({ error: 'order_id es requerido' });
+
+      const scope = await resolveSalesReadScope(req, schema);
+      if (!scope.allowed) return res.status(404).json({ error: 'Orden no encontrada' });
+      const conditions = ['o.id = $1'];
+      const params = [orderId];
+      appendSalesScopeConditions(scope, 'o', conditions, params);
+      const { rows } = await query(
+        `SELECT o.id, o.total, o.discount_amount, o.customer_id,
+                o.customer_document_number
+         FROM "${schema}".pos_orders o
+         WHERE ${conditions.join(' AND ')}`,
+        params
+      );
+      if (!rows.length) return res.status(404).json({ error: 'Orden no encontrada' });
+
+      const { saleTotal } = calculateVoucherSaleTotal(
+        rows[0],
+        req.body?.discount_amount,
+        req.body?.sale_total
+      );
+      const voucher = await validateCustomerCreditVoucher({
+        schemaName: schema,
+        code: req.body?.code,
+        saleTotal,
+        customerId: req.body?.customer_id || rows[0].customer_id,
+        customerDocumentNumber:
+          req.body?.customer_document_number || rows[0].customer_document_number
+      });
+      res.json({ ...voucher, sale_total: saleTotal });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message });
+    }
+  }
+);
+
 /**
  * PATCH /api/ordenes/:id/status
  * Actualiza estado de orden y registra pagos
  */
-router.patch('/:id/status', authMiddleware, async (req, res) => {
+router.patch(
+  '/:id/status',
+  authMiddleware,
+  requireVoucherCheckoutPermission,
+  async (req, res) => {
   const client = await getClient();
+  let transactionStarted = false;
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
@@ -402,12 +786,173 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
       cliente_id,
       customer_name,
       customer_document_number,
-      notes
+      notes,
+      discount_id,
+      discount_amount
     } = req.body;
 
     if (!status) return res.status(400).json({ error: 'status es requerido' });
 
     await client.query('BEGIN');
+    transactionStarted = true;
+
+    const voucherPayments = Array.isArray(payments)
+      ? payments.filter(payment =>
+        String(payment?.method || '').toLowerCase() === 'credit_voucher'
+      )
+      : [];
+    const paymentMethodClaimsVoucher =
+      String(payment_method || '').toLowerCase() === 'credit_voucher';
+    if (paymentMethodClaimsVoucher !== (voucherPayments.length > 0)) {
+      const error = new Error('El pago credit_voucher requiere un código de voucher en el desglose');
+      error.status = 400;
+      throw error;
+    }
+    if (voucherPayments.length > 0 && status !== 'paid') {
+      const error = new Error('El voucher solo se puede consumir al completar la venta');
+      error.status = 400;
+      throw error;
+    }
+
+    let lockedOrder = null;
+    let voucherRedemption = null;
+    let voucherPayment = null;
+    let netSaleTotal = null;
+    if (voucherPayments.length > 0) {
+      if (voucherPayments.length !== 1 || !Array.isArray(payments)) {
+        const error = new Error('Solo se permite un voucher por venta');
+        error.status = 400;
+        throw error;
+      }
+      const voucherScope = await resolveSalesReadScope(
+        req,
+        schema,
+        client.query.bind(client)
+      );
+      if (!voucherScope.allowed) {
+        const error = new Error('Orden no encontrada');
+        error.status = 404;
+        throw error;
+      }
+      const orderConditions = ['id = $1'];
+      const orderParams = [id];
+      appendSalesScopeConditions(voucherScope, 'pos_orders', orderConditions, orderParams);
+      const { rows: lockedOrders } = await client.query(
+        `SELECT id, total, discount_amount, session_id, status, customer_id,
+                customer_document_number, branch_id, emission_point_id
+         FROM "${schema}".pos_orders
+         WHERE ${orderConditions.join(' AND ')}
+         FOR UPDATE`,
+        orderParams
+      );
+      if (!lockedOrders.length) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(404).json({ error: 'Orden no encontrada' });
+      }
+      lockedOrder = lockedOrders[0];
+      if (lockedOrder.status === 'paid') {
+        const error = new Error('La orden ya está pagada');
+        error.status = 409;
+        throw error;
+      }
+      const totals = calculateVoucherSaleTotal(
+        lockedOrder,
+        discount_amount,
+        amount_paid
+      );
+      netSaleTotal = totals.saleTotal;
+      if (!lockedOrder.session_id) {
+        const error = new Error('La orden no está vinculada a una sesión de caja');
+        error.status = 409;
+        throw error;
+      }
+      const { rows: cashSessions } = await client.query(
+        `SELECT id FROM "${schema}".cash_register_sessions
+         WHERE id = $1 AND status = 'open'
+         FOR SHARE`,
+        [lockedOrder.session_id]
+      );
+      if (!cashSessions.length) {
+        const error = new Error('La sesión de caja de la orden no está abierta');
+        error.status = 409;
+        throw error;
+      }
+      voucherPayment = voucherPayments[0];
+      if (typeof voucherPayment.voucher_code !== 'string') {
+        const error = new Error('Código de voucher requerido');
+        error.status = 400;
+        throw error;
+      }
+      const idempotencyKey = String(req.body?.payment_idempotency_key || '').trim();
+      if (!idempotencyKey || idempotencyKey.length > 100) {
+        const error = new Error('payment_idempotency_key es requerida');
+        error.status = 400;
+        throw error;
+      }
+      const effectiveCustomerId = cliente_id || lockedOrder.customer_id || null;
+      const effectiveDocument = customer_document_number ||
+        lockedOrder.customer_document_number || '';
+      const otherPayments = payments.filter(payment => payment !== voucherPayment);
+      const allowedMethods = new Set(['cash', 'card', 'transfer']);
+      const normalizedOtherPayments = otherPayments.map(payment => {
+        const method = String(payment?.method || '').toLowerCase();
+        const amount = Number(payment?.amount);
+        if (!allowedMethods.has(method) || !Number.isFinite(amount) || amount <= 0) {
+          const error = new Error('El restante del voucher debe pagarse con efectivo, tarjeta o transferencia');
+          error.status = 400;
+          throw error;
+        }
+        return {
+          method,
+          amount: Math.round((amount + Number.EPSILON) * 100) / 100,
+          reference_number: payment.reference_number || null
+        };
+      });
+
+      const voucherCodeHash = hashCustomerCreditVoucherCode(voucherPayment.voucher_code);
+      const paymentPayloadHash = createHash('sha256').update(JSON.stringify({
+        orderId: id,
+        saleTotal: netSaleTotal,
+        discount: totals.discount,
+        voucherCodeHash,
+        customerId: effectiveCustomerId,
+        customerDocumentNumber: effectiveDocument,
+        otherPayments: normalizedOtherPayments
+      })).digest('hex');
+
+      voucherRedemption = await redeemCustomerCreditVoucher({
+        schemaName: schema,
+        code: voucherPayment.voucher_code,
+        saleTotal: netSaleTotal,
+        customerId: effectiveCustomerId,
+        customerDocumentNumber: effectiveDocument,
+        orderId: id,
+        idempotencyKey,
+        payloadHash: paymentPayloadHash,
+        userId: req.user?.userId || req.user?.id,
+        sessionId: lockedOrder.session_id,
+        client
+      });
+      const expectedRemainder = Math.round(
+        (netSaleTotal - voucherRedemption.amount + Number.EPSILON) * 100
+      ) / 100;
+      const otherTotal = Math.round(
+        (normalizedOtherPayments.reduce((sum, payment) => sum + payment.amount, 0) +
+          Number.EPSILON) * 100
+      ) / 100;
+      if (Math.abs(Number(voucherPayment.amount) - voucherRedemption.amount) > 0.001 ||
+          Math.abs(otherTotal - expectedRemainder) > 0.001) {
+        const error = new Error('El desglose de pagos no coincide con el valor del voucher y el saldo de la venta');
+        error.status = 409;
+        throw error;
+      }
+      if (voucherRedemption.idempotent) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.json(lockedOrder);
+      }
+    }
 
     const result = await client.query(
       `UPDATE "${schema}".pos_orders
@@ -415,15 +960,21 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
         status = $1,
         customer_id = COALESCE($2, customer_id),
         customer_name = COALESCE($3, customer_name),
-        notes = COALESCE($4, notes),
+        customer_document_number = COALESCE($4, customer_document_number),
+        notes = COALESCE($5, notes),
+        discount_id = COALESCE($6, discount_id),
+        discount_amount = COALESCE($7, discount_amount),
         updated_at = NOW()
-      WHERE id = $5
+      WHERE id = $8
       RETURNING *`,
       [
         status,
         cliente_id || null,
         customer_name || null,
+        customer_document_number || null,
         notes || null,
+        discount_id || null,
+        discount_amount == null ? null : Number(discount_amount),
         id
       ]
     );
@@ -441,21 +992,48 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
           payment_method   VARCHAR(50)   NOT NULL DEFAULT 'cash',
           amount           NUMERIC(12,2) NOT NULL,
           reference_number VARCHAR(100),
+          session_id UUID,
+          customer_credit_voucher_id UUID,
           status           VARCHAR(50)   NOT NULL DEFAULT 'pending',
           paid_at          TIMESTAMP,
           created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
       `);
+      await client.query(
+        `ALTER TABLE "${schema}".pos_payments
+         ADD COLUMN IF NOT EXISTS session_id UUID,
+         ADD COLUMN IF NOT EXISTS customer_credit_voucher_id UUID`
+      );
 
-      const insertPayment = (orderId, method, amount, refNum) =>
+      const insertPayment = (orderId, method, amount, refNum, voucherId = null, sessionId = null) =>
         client.query(
           `INSERT INTO "${schema}".pos_payments
-             (order_id, payment_method, amount, reference_number, status, paid_at)
-           VALUES ($1, $2, $3, $4, 'completed', NOW())`,
-          [orderId, method, parseFloat(amount) || 0, refNum || null]
+             (order_id, payment_method, amount, reference_number, session_id,
+              customer_credit_voucher_id, status, paid_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'completed', NOW())`,
+          [orderId, method, parseFloat(amount) || 0, refNum || null, sessionId, voucherId]
         );
 
-      if (payments && Array.isArray(payments) && payments.length > 0) {
+      if (voucherRedemption && voucherPayment) {
+        await insertPayment(
+          id,
+          'credit_voucher',
+          voucherRedemption.amount,
+          voucherRedemption.id,
+          voucherRedemption.id,
+          lockedOrder.session_id
+        );
+        for (const payment of payments.filter(item => item !== voucherPayment)) {
+          await insertPayment(
+            id,
+            payment.method,
+            payment.amount,
+            payment.reference_number,
+            null,
+            lockedOrder.session_id
+          );
+        }
+      } else if (payments && Array.isArray(payments) && payments.length > 0) {
         for (const p of payments) {
           if ((parseFloat(p.amount) || 0) > 0) {
             await insertPayment(id, p.method, p.amount, p.reference_number);
@@ -475,24 +1053,29 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
     }
 
     await client.query('COMMIT');
+    transactionStarted = false;
 
     const updatedOrder = result.rows[0];
-    const businessId = req.user?.businessId;
+    const businessId = req.businessId || req.user?.businessId;
     if (businessId) {
-      emitToBusiness(businessId, 'order_updated', {
-        id:           updatedOrder.id,
-        status:       updatedOrder.status,
-        order_number: updatedOrder.order_number,
-        schema,
+      const eventId = randomUUID();
+      emitOrderBranchEvent(businessId, updatedOrder, 'order_updated', {
+        id: updatedOrder.id,
+        status: updatedOrder.status,
+        eventId,
       });
-      emitToBusiness(businessId, 'data_changed', { entity: 'orders', action: 'updated' });
+      emitOrderBranchEvent(businessId, updatedOrder, 'data_changed', {
+        entity: 'orders',
+        action: 'updated',
+        eventId,
+      });
     }
 
     res.json(updatedOrder);
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (transactionStarted) await client.query('ROLLBACK').catch(() => {});
     console.error('Error en PATCH /ordenes/:id/status:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   } finally {
     client.release();
   }
@@ -504,7 +1087,7 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
  * Marca paid=true en los items y actualiza status de la orden a 'paid' si todos los items están pagados.
  * NO modifica subtotal, tax_amount, total de pos_orders.
  */
-router.post('/:id/pay-items', authMiddleware, async (req, res) => {
+router.post('/:id/pay-items', authMiddleware, cashContextMiddleware, async (req, res) => {
   const client = await getClient();
   try {
     const schema = await getSchemaName(req);
@@ -562,9 +1145,9 @@ router.post('/:id/pay-items', authMiddleware, async (req, res) => {
     // 3. Registrar el pago en pos_payments
     await client.query(
       `INSERT INTO "${schema}".pos_payments
-       (order_id, payment_method, amount, status, paid_at)
-       VALUES ($1, $2, $3, 'completed', NOW())`,
-      [id, payment_method, total]
+       (order_id, payment_method, amount, session_id, status, paid_at)
+       VALUES ($1, $2, $3, $4, 'completed', NOW())`,
+      [id, payment_method, total, req.cashSessionId]
     );
 
     // 4. Marcar los items como pagados
@@ -628,14 +1211,25 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     await client.query('BEGIN');
     await client.query(`DELETE FROM "${schema}".pos_order_items WHERE order_id = $1`, [id]);
     await client.query(`DELETE FROM "${schema}".pos_payments WHERE order_id = $1`, [id]);
-    const result = await client.query(`DELETE FROM "${schema}".pos_orders WHERE id = $1 RETURNING id`, [id]);
+    const result = await client.query(
+      `DELETE FROM "${schema}".pos_orders
+       WHERE id = $1
+       RETURNING id, branch_id, emission_point_id`,
+      [id]
+    );
     if (!result.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Orden no encontrada' });
     }
     await client.query('COMMIT');
-    const businessId = req.user?.businessId;
-    if (businessId) emitToBusiness(businessId, 'data_changed', { entity: 'orders', action: 'deleted' });
+    await invalidateFinancialCaches(req.businessId);
+    const businessId = req.businessId || req.user?.businessId;
+    if (businessId) {
+      emitOrderBranchEvent(businessId, result.rows[0], 'data_changed', {
+        entity: 'orders',
+        action: 'deleted',
+      });
+    }
     res.json({ success: true });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -653,26 +1247,27 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 router.post('/:id/kitchen-ready', authMiddleware, async (req, res) => {
   try {
     const { id } = req.params;
-    const businessId = req.user?.businessId;
+    const businessId = req.businessId || req.user?.businessId;
     const schema = await getSchemaName(req);
 
-    await query(
-      `UPDATE "${schema}".pos_orders SET status = 'completed', updated_at = NOW() WHERE id = $1`,
+    const { rows } = await query(
+      `UPDATE "${schema}".pos_orders
+       SET status = 'completed', updated_at = NOW()
+       WHERE id = $1
+       RETURNING branch_id, emission_point_id`,
       [id]
     );
+    if (!rows.length) {
+      return res.status(404).json({ error: 'Orden no encontrada' });
+    }
 
-    const orderRes = await query(
-      `SELECT order_number, mesa_numero FROM "${schema}".pos_orders WHERE id = $1 LIMIT 1`,
-      [id]
-    );
-    const order = orderRes.rows[0] || {};
-
-    emitToBusiness(businessId, 'order_ready', {
-      order_id:     id,
-      order_number: order.order_number,
-      mesa_numero:  order.mesa_numero,
+    const eventId = randomUUID();
+    emitOrderReadyEvent(businessId, rows[0], { order_id: id, eventId });
+    emitOrderBranchEvent(businessId, rows[0], 'data_changed', {
+      entity: 'orders',
+      action: 'updated',
+      eventId,
     });
-    emitToBusiness(businessId, 'data_changed', { entity: 'orders', action: 'updated' });
 
     res.json({ success: true });
   } catch (err) {
@@ -703,7 +1298,10 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     await client.query('BEGIN');
 
     const orderRes = await client.query(
-      `SELECT id FROM "${schema}".pos_orders WHERE id = $1`, [id]
+      `SELECT id, branch_id, emission_point_id
+       FROM "${schema}".pos_orders
+       WHERE id = $1`,
+      [id]
     );
     if (!orderRes.rows.length) {
       await client.query('ROLLBACK');
@@ -784,8 +1382,14 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     );
 
     await client.query('COMMIT');
-    const businessId = req.user?.businessId;
-    if (businessId) emitToBusiness(businessId, 'data_changed', { entity: 'orders', action: 'updated' });
+    await invalidateFinancialCaches(req.businessId);
+    const businessId = req.businessId || req.user?.businessId;
+    if (businessId) {
+      emitOrderBranchEvent(businessId, orderRes.rows[0], 'data_changed', {
+        entity: 'orders',
+        action: 'updated',
+      });
+    }
     res.json({ success: true, subtotal: finalSubtotal, tax_amount: finalTax, total: finalTotal });
   } catch (err) {
     await client.query('ROLLBACK');

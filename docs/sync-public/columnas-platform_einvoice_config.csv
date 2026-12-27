@@ -1,0 +1,43 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,platform_einvoice_config,id,int4,integer,NO,1,NO,,NEVER
+production,platform_einvoice_config,ruc,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoice_config,razon_social,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoice_config,nombre_comercial,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoice_config,direccion_matriz,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoice_config,direccion_establecimiento,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoice_config,contribuyente_especial,varchar,character varying,YES,,NO,,NEVER
+production,platform_einvoice_config,obligado_contabilidad,bool,boolean,YES,false,NO,,NEVER
+production,platform_einvoice_config,ambiente,varchar,character varying,YES,'1'::character varying,NO,,NEVER
+production,platform_einvoice_config,serie_estab,varchar,character varying,YES,'001'::character varying,NO,,NEVER
+production,platform_einvoice_config,serie_pto_emision,varchar,character varying,YES,'001'::character varying,NO,,NEVER
+production,platform_einvoice_config,secuencial_actual,int4,integer,YES,1,NO,,NEVER
+production,platform_einvoice_config,secuencial_credit_notes,int4,integer,YES,1,NO,,NEVER
+production,platform_einvoice_config,p12_path,text,text,YES,,NO,,NEVER
+production,platform_einvoice_config,p12_password,text,text,YES,,NO,,NEVER
+production,platform_einvoice_config,p12_base64,text,text,YES,,NO,,NEVER
+production,platform_einvoice_config,cert_valid_until,date,date,YES,,NO,,NEVER
+production,platform_einvoice_config,has_signature,bool,boolean,YES,false,NO,,NEVER
+production,platform_einvoice_config,logo_url,text,text,YES,,NO,,NEVER
+production,platform_einvoice_config,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,platform_einvoice_config,ruc_proveedor,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoice_config,id,int4,integer,NO,1,NO,,NEVER
+development,platform_einvoice_config,ruc,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoice_config,razon_social,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoice_config,nombre_comercial,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoice_config,direccion_matriz,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoice_config,direccion_establecimiento,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoice_config,contribuyente_especial,varchar,character varying,YES,,NO,,NEVER
+development,platform_einvoice_config,obligado_contabilidad,bool,boolean,YES,false,NO,,NEVER
+development,platform_einvoice_config,ambiente,varchar,character varying,YES,'1'::character varying,NO,,NEVER
+development,platform_einvoice_config,serie_estab,varchar,character varying,YES,'001'::character varying,NO,,NEVER
+development,platform_einvoice_config,serie_pto_emision,varchar,character varying,YES,'001'::character varying,NO,,NEVER
+development,platform_einvoice_config,secuencial_actual,int4,integer,YES,1,NO,,NEVER
+development,platform_einvoice_config,secuencial_credit_notes,int4,integer,YES,1,NO,,NEVER
+development,platform_einvoice_config,p12_path,text,text,YES,,NO,,NEVER
+development,platform_einvoice_config,p12_password,text,text,YES,,NO,,NEVER
+development,platform_einvoice_config,p12_base64,text,text,YES,,NO,,NEVER
+development,platform_einvoice_config,cert_valid_until,date,date,YES,,NO,,NEVER
+development,platform_einvoice_config,has_signature,bool,boolean,YES,false,NO,,NEVER
+development,platform_einvoice_config,logo_url,text,text,YES,,NO,,NEVER
+development,platform_einvoice_config,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,platform_einvoice_config,ruc_proveedor,varchar,character varying,YES,,NO,,NEVER

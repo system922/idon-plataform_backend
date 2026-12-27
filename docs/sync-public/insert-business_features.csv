@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+business_features,171,97,171,268,0,copiada,Filas productivas insertadas; insert on conflict do nothing

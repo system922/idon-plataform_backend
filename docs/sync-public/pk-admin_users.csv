@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,admin_users,true,true,id
+production,admin_users,false,true,email
+development,admin_users,true,true,id
+development,admin_users,false,true,email

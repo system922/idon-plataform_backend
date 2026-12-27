@@ -2,6 +2,7 @@ import express from 'express';
 import { query, getClient } from '../../config/database.js';
 import logger from '../../utils/logger.js';
 import { successResponse, errorResponse } from '../../utils/response.js';
+import { disconnectUserSockets } from '../../socket.js';
 
 const router = express.Router();
 
@@ -95,6 +96,7 @@ router.patch('/users/:id/toggle-active', async (req, res, next) => {
       [newStatus, id]
     );
 
+    if (!newStatus) disconnectUserSockets(id);
     logger.info(`[ADMIN] Usuario ${id} ${newStatus ? 'activado' : 'desactivado'} por admin`);
     res.json(successResponse(result.rows[0], `Usuario ${newStatus ? 'activado' : 'desactivado'} correctamente`));
   } catch (error) {

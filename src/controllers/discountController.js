@@ -2,6 +2,21 @@ import * as discountModel from '../models/Discount.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { query } from '../config/database.js';
 
+const validateDiscountPayload = (data) => {
+  if (data.type !== 'buy_x_get_y') return null;
+  if (data.applies_to !== 'category' && !data.reward_product_id) {
+    return 'Selecciona el producto que se entregará gratis';
+  }
+  if (!Number.isInteger(Number(data.min_quantity)) || Number(data.min_quantity) < 1) {
+    return 'La cantidad de compra debe ser al menos 1';
+  }
+  if (data.applies_to !== 'category' &&
+      (!Number.isInteger(Number(data.free_quantity)) || Number(data.free_quantity) < 1)) {
+    return 'La cantidad de regalo debe ser al menos 1';
+  }
+  return null;
+};
+
 export async function getDiscounts(req, res) {
   try {
     const schema = await getSchemaName(req);
@@ -31,6 +46,8 @@ export async function createDiscount(req, res) {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const validationError = validateDiscountPayload(req.body);
+    if (validationError) return res.status(400).json({ error: validationError });
     const { id: userId } = req.user; // asumiendo que el token tiene user.id
     const discount = await discountModel.createDiscount(schema, { ...req.body, created_by: userId });
     res.status(201).json(discount);
@@ -44,6 +61,8 @@ export async function updateDiscount(req, res) {
   try {
     const schema = await getSchemaName(req);
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const validationError = validateDiscountPayload(req.body);
+    if (validationError) return res.status(400).json({ error: validationError });
     const { id } = req.params;
     const discount = await discountModel.updateDiscount(schema, id, req.body);
     if (!discount) return res.status(404).json({ error: 'Descuento no encontrado' });

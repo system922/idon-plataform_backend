@@ -77,6 +77,7 @@ export const savePeriodontograma = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'periodontogramas',
         action: 'CREATE',
         record_id: periodontograma.id,
@@ -123,6 +124,7 @@ export const updatePeriodontograma = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'periodontogramas',
         action: 'UPDATE',
         record_id: periodontograma.id,
@@ -162,6 +164,7 @@ export const remove = async (req, res) => {
     if (userId) {
       await auditLogService.createAuditLog(schema, {
         user_id: userId,
+        branch_id: req.user?.branchId || null,
         table_name: 'periodontogramas',
         action: 'DELETE',
         record_id: id,

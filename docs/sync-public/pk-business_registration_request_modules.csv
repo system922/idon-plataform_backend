@@ -1,0 +1,5 @@
+environment,table_name,is_primary,is_unique,columns
+production,business_registration_request_modules,true,true,id
+production,business_registration_request_modules,false,true,"request_id,module_id"
+development,business_registration_request_modules,true,true,id
+development,business_registration_request_modules,false,true,"request_id,module_id"

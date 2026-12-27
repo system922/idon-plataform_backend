@@ -1,0 +1,29 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,idon_news,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,idon_news,title,varchar,character varying,NO,,NO,,NEVER
+production,idon_news,content,text,text,NO,,NO,,NEVER
+production,idon_news,type,varchar,character varying,NO,,NO,,NEVER
+production,idon_news,icon,varchar,character varying,YES,,NO,,NEVER
+production,idon_news,image_url,text,text,YES,,NO,,NEVER
+production,idon_news,is_active,bool,boolean,YES,true,NO,,NEVER
+production,idon_news,is_highlight,bool,boolean,YES,false,NO,,NEVER
+production,idon_news,priority,int4,integer,YES,0,NO,,NEVER
+production,idon_news,starts_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,idon_news,ends_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,idon_news,created_by,uuid,uuid,YES,,NO,,NEVER
+production,idon_news,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,idon_news,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,idon_news,id,int4,integer,NO,nextval('idon_news_id_seq'::regclass),NO,,NEVER
+development,idon_news,title,varchar,character varying,NO,,NO,,NEVER
+development,idon_news,content,text,text,YES,,NO,,NEVER
+development,idon_news,image_url,text,text,YES,,NO,,NEVER
+development,idon_news,is_active,bool,boolean,YES,true,NO,,NEVER
+development,idon_news,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,idon_news,type,varchar,character varying,NO,'announcement'::character varying,NO,,NEVER
+development,idon_news,icon,varchar,character varying,NO,'megaphone'::character varying,NO,,NEVER
+development,idon_news,is_highlight,bool,boolean,NO,false,NO,,NEVER
+development,idon_news,priority,int4,integer,NO,10,NO,,NEVER
+development,idon_news,starts_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+development,idon_news,ends_at,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,idon_news,created_by,uuid,uuid,YES,,NO,,NEVER
+development,idon_news,updated_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER

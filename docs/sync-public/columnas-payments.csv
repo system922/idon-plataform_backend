@@ -1,0 +1,25 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,payments,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,payments,transaction_id,text,text,NO,,NO,,NEVER
+production,payments,client_transaction_id,text,text,YES,,NO,,NEVER
+production,payments,subscription_id,uuid,uuid,YES,,NO,,NEVER
+production,payments,amount,int4,integer,NO,,NO,,NEVER
+production,payments,status,text,text,NO,,NO,,NEVER
+production,payments,status_code,int4,integer,YES,,NO,,NEVER
+production,payments,transaction_status,text,text,YES,,NO,,NEVER
+production,payments,store_id,text,text,YES,,NO,,NEVER
+production,payments,raw_payload,jsonb,jsonb,NO,,NO,,NEVER
+production,payments,created_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+production,payments,updated_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+development,payments,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,payments,transaction_id,text,text,NO,,NO,,NEVER
+development,payments,client_transaction_id,text,text,YES,,NO,,NEVER
+development,payments,subscription_id,uuid,uuid,YES,,NO,,NEVER
+development,payments,amount,int4,integer,NO,,NO,,NEVER
+development,payments,status,text,text,NO,,NO,,NEVER
+development,payments,status_code,int4,integer,YES,,NO,,NEVER
+development,payments,transaction_status,text,text,YES,,NO,,NEVER
+development,payments,store_id,text,text,YES,,NO,,NEVER
+development,payments,raw_payload,jsonb,jsonb,NO,,NO,,NEVER
+development,payments,created_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER
+development,payments,updated_at,timestamptz,timestamp with time zone,NO,now(),NO,,NEVER

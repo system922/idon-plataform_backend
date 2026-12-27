@@ -1,0 +1,105 @@
+﻿schema_name,table_name,conname,contype,convalidated,condeferrable,definition
+tenant_system_design,tenant_system_design.accounts_payable,accounts_payable_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.accounts_payable_payments,accounts_payable_payments_payable_id_fkey,f,True,False,FOREIGN KEY (payable_id) REFERENCES tenant_system_design.accounts_payable(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.accounts_payable_payments,accounts_payable_payments_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.accounts_receivable,accounts_receivable_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.audit_logs,audit_logs_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.business_profile,business_profile_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.business_profile,only_one_row,c,True,False,CHECK (id = 1)
+tenant_system_design,tenant_system_design.cash_register_closing,cash_register_closing_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.cash_register_openings,cash_register_openings_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.cash_register_openings,uq_opening_date_user,u,True,False,"UNIQUE (date, user_id)"
+tenant_system_design,tenant_system_design.categories,categories_name_key,u,True,False,UNIQUE (name)
+tenant_system_design,tenant_system_design.categories,categories_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.coupons,coupons_code_key,u,True,False,UNIQUE (code)
+tenant_system_design,tenant_system_design.coupons,coupons_created_by_fkey,f,True,False,FOREIGN KEY (created_by) REFERENCES tenant_system_design.users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.coupons,coupons_discount_id_fkey,f,True,False,FOREIGN KEY (discount_id) REFERENCES tenant_system_design.pos_discounts(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.coupons,coupons_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.credit_notes,credit_notes_invoice_id_fkey,f,True,False,FOREIGN KEY (invoice_id) REFERENCES tenant_system_design.einvoices(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.credit_notes,credit_notes_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.crm_custom_segments,crm_custom_segments_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.crm_interactions,crm_interactions_created_by_fkey,f,True,False,FOREIGN KEY (created_by) REFERENCES tenant_system_design.users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.crm_interactions,crm_interactions_customer_id_fkey,f,True,False,FOREIGN KEY (customer_id) REFERENCES tenant_system_design.customers(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.crm_interactions,crm_interactions_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.customers,customers_document_number_key,u,True,False,UNIQUE (document_number)
+tenant_system_design,tenant_system_design.customers,customers_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.daily_order_counter,daily_order_counter_order_date_key,u,True,False,UNIQUE (order_date)
+tenant_system_design,tenant_system_design.daily_order_counter,daily_order_counter_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.einvoice_config,einvoice_config_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.einvoice_config,only_one_row,c,True,False,CHECK (id = 1)
+tenant_system_design,tenant_system_design.einvoices,einvoices_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.email_campaigns,email_campaigns_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.employees,employees_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.employees,employees_user_id_fkey,f,True,False,FOREIGN KEY (user_id) REFERENCES tenant_system_design.users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.expense_categories,expense_categories_name_key,u,True,False,UNIQUE (name)
+tenant_system_design,tenant_system_design.expense_categories,expense_categories_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.expenses,expenses_category_id_fkey,f,True,False,FOREIGN KEY (category_id) REFERENCES tenant_system_design.expense_categories(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.expenses,expenses_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.income_categories,income_categories_name_key,u,True,False,UNIQUE (name)
+tenant_system_design,tenant_system_design.income_categories,income_categories_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.incomes,incomes_category_id_fkey,f,True,False,FOREIGN KEY (category_id) REFERENCES tenant_system_design.income_categories(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.incomes,incomes_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.incomes_extras,incomes_extras_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.inventory_movements,inventory_movements_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.inventory_movements,inventory_movements_product_id_fkey,f,True,False,FOREIGN KEY (product_id) REFERENCES tenant_system_design.products(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.inventory_physical,inventory_physical_closed_by_global_fkey,f,True,False,FOREIGN KEY (closed_by_global) REFERENCES users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.inventory_physical,inventory_physical_closed_by_tenant_fkey,f,True,False,FOREIGN KEY (closed_by_tenant) REFERENCES tenant_system_design.users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.inventory_physical,inventory_physical_created_by_global_fkey,f,True,False,FOREIGN KEY (created_by_global) REFERENCES users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.inventory_physical,inventory_physical_created_by_tenant_fkey,f,True,False,FOREIGN KEY (created_by_tenant) REFERENCES tenant_system_design.users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.inventory_physical,inventory_physical_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.inventory_physical_categories,inventory_physical_categories_category_id_fkey,f,True,False,FOREIGN KEY (category_id) REFERENCES tenant_system_design.categories(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.inventory_physical_categories,inventory_physical_categories_inventory_id_fkey,f,True,False,FOREIGN KEY (inventory_id) REFERENCES tenant_system_design.inventory_physical(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.inventory_physical_categories,inventory_physical_categories_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.inventory_physical_items,inventory_physical_items_inventory_id_fkey,f,True,False,FOREIGN KEY (inventory_id) REFERENCES tenant_system_design.inventory_physical(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.inventory_physical_items,inventory_physical_items_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.inventory_physical_items,inventory_physical_items_product_id_fkey,f,True,False,FOREIGN KEY (product_id) REFERENCES tenant_system_design.products(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.order_collaborators,order_collaborators_collaborator_id_fkey,f,True,False,FOREIGN KEY (collaborator_id) REFERENCES tenant_system_design.employees(id) ON DELETE RESTRICT
+tenant_system_design,tenant_system_design.order_collaborators,order_collaborators_order_id_fkey,f,True,False,FOREIGN KEY (order_id) REFERENCES tenant_system_design.pos_orders(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.order_collaborators,order_collaborators_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.order_collaborators,uq_order_collaborator,u,True,False,"UNIQUE (order_id, collaborator_id)"
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_applies_to_check,c,True,False,"CHECK (applies_to::text = ANY (ARRAY['order'::character varying, 'product'::character varying, 'category'::character varying]::text[]))"
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_category_id_fkey,f,True,False,FOREIGN KEY (category_id) REFERENCES tenant_system_design.categories(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_code_key,u,True,False,UNIQUE (code)
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_created_by_fkey,f,True,False,FOREIGN KEY (created_by) REFERENCES tenant_system_design.users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_customer_segment_check,c,True,False,"CHECK (customer_segment::text = ANY (ARRAY['all'::character varying, 'new'::character varying, 'frequent'::character varying, 'vip'::character varying]::text[]))"
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_product_id_fkey,f,True,False,FOREIGN KEY (product_id) REFERENCES tenant_system_design.products(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.pos_discounts,pos_discounts_type_check,c,True,False,"CHECK (type::text = ANY (ARRAY['percentage'::character varying, 'fixed'::character varying, 'buy_x_get_y'::character varying, 'bulk'::character varying, 'coupon'::character varying]::text[]))"
+tenant_system_design,tenant_system_design.pos_order_discounts,pos_order_discounts_discount_id_fkey,f,True,False,FOREIGN KEY (discount_id) REFERENCES tenant_system_design.pos_discounts(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.pos_order_discounts,pos_order_discounts_order_id_fkey,f,True,False,FOREIGN KEY (order_id) REFERENCES tenant_system_design.pos_orders(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.pos_order_discounts,pos_order_discounts_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.pos_order_items,pos_order_items_order_id_fkey,f,True,False,FOREIGN KEY (order_id) REFERENCES tenant_system_design.pos_orders(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.pos_order_items,pos_order_items_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.pos_order_items,pos_order_items_product_id_fkey,f,True,False,FOREIGN KEY (product_id) REFERENCES tenant_system_design.products(id) ON DELETE RESTRICT
+tenant_system_design,tenant_system_design.pos_orders,pos_orders_created_by_fkey,f,True,False,FOREIGN KEY (created_by) REFERENCES tenant_system_design.users(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.pos_orders,pos_orders_customer_id_fkey,f,True,False,FOREIGN KEY (customer_id) REFERENCES tenant_system_design.customers(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.pos_orders,pos_orders_discount_id_fkey,f,True,False,FOREIGN KEY (discount_id) REFERENCES tenant_system_design.pos_discounts(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.pos_orders,pos_orders_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.pos_payments,pos_payments_order_id_fkey,f,True,False,FOREIGN KEY (order_id) REFERENCES tenant_system_design.pos_orders(id) ON DELETE RESTRICT
+tenant_system_design,tenant_system_design.pos_payments,pos_payments_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.products,products_category_id_fkey,f,True,False,FOREIGN KEY (category_id) REFERENCES tenant_system_design.categories(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.products,products_code_key,u,True,False,UNIQUE (code)
+tenant_system_design,tenant_system_design.products,products_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.raw_material_movements,raw_material_movements_fk,f,True,False,FOREIGN KEY (raw_material_id) REFERENCES tenant_system_design.raw_materials(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.raw_material_movements,raw_material_movements_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.raw_materials,raw_materials_code_key,u,True,False,UNIQUE (code)
+tenant_system_design,tenant_system_design.raw_materials,raw_materials_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.raw_materials,raw_materials_recipe_fk,f,True,False,FOREIGN KEY (recipe_id) REFERENCES tenant_system_design.recipes(id) ON DELETE SET NULL
+tenant_system_design,tenant_system_design.receivable_payments,receivable_payments_amount_check,c,True,False,CHECK (amount > 0::numeric)
+tenant_system_design,tenant_system_design.receivable_payments,receivable_payments_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.receivable_payments,receivable_payments_receivable_id_fkey,f,True,False,FOREIGN KEY (receivable_id) REFERENCES tenant_system_design.accounts_receivable(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.recipe_ingredients,raw_material_fk,f,True,False,FOREIGN KEY (raw_material_id) REFERENCES tenant_system_design.raw_materials(id) ON DELETE RESTRICT
+tenant_system_design,tenant_system_design.recipe_ingredients,recipe_fk,f,True,False,FOREIGN KEY (recipe_id) REFERENCES tenant_system_design.recipes(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.recipe_ingredients,recipe_ingredients_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.recipes,recipes_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.recipes,recipes_product_fk,f,True,False,FOREIGN KEY (product_id) REFERENCES tenant_system_design.products(id) ON DELETE CASCADE
+tenant_system_design,tenant_system_design.recipes,recipes_product_id_key,u,True,False,UNIQUE (product_id)
+tenant_system_design,tenant_system_design.reports_cache,reports_cache_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.roles,roles_name_key,u,True,False,UNIQUE (name)
+tenant_system_design,tenant_system_design.roles,roles_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.schema_migrations,schema_migrations_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.schema_migrations,schema_migrations_version_key,u,True,False,UNIQUE (version)
+tenant_system_design,tenant_system_design.settings,settings_pkey,p,True,False,PRIMARY KEY (key)
+tenant_system_design,tenant_system_design.users,users_email_key,u,True,False,UNIQUE (email)
+tenant_system_design,tenant_system_design.users,users_pkey,p,True,False,PRIMARY KEY (id)
+tenant_system_design,tenant_system_design.users,users_role_id_fkey,f,True,False,FOREIGN KEY (role_id) REFERENCES tenant_system_design.roles(id) ON DELETE RESTRICT

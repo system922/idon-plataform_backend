@@ -1,0 +1,2 @@
+tabla,filas_prod,filas_dev_antes,filas_insertadas,filas_dev_despues,duplicados_detectados,estado,detalle
+business_registration_requests,7,1,7,8,0,copiada,7/7 filas insertadas; el FK de business_owner se resolvio con clave estable alternativa cuando fue necesario.

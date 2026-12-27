@@ -1,0 +1,7 @@
+environment,table_name,is_primary,is_unique,columns
+production,refresh_tokens,true,true,id
+production,refresh_tokens,false,true,token
+production,refresh_tokens,false,true,"user_id,user_source"
+development,refresh_tokens,true,true,id
+development,refresh_tokens,false,true,token
+development,refresh_tokens,false,true,"user_id,user_source"

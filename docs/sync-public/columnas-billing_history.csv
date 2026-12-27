@@ -1,0 +1,43 @@
+environment,table_name,column_name,udt_name,data_type,is_nullable,column_default,is_identity,identity_generation,is_generated
+production,billing_history,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+production,billing_history,subscription_id,uuid,uuid,NO,,NO,,NEVER
+production,billing_history,billing_date,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,billing_history,due_date,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,billing_history,amount,numeric,numeric,YES,,NO,,NEVER
+production,billing_history,status,varchar,character varying,YES,'pending'::character varying,NO,,NEVER
+production,billing_history,invoice_number,varchar,character varying,YES,,NO,,NEVER
+production,billing_history,notes,text,text,YES,,NO,,NEVER
+production,billing_history,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,billing_history,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+production,billing_history,payment_method,varchar,character varying,YES,,NO,,NEVER
+production,billing_history,reference,varchar,character varying,YES,,NO,,NEVER
+production,billing_history,period_start,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,billing_history,period_end,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+production,billing_history,months_paid,int4,integer,YES,,NO,,NEVER
+production,billing_history,customer_name,varchar,character varying,YES,,NO,,NEVER
+production,billing_history,customer_document_type,varchar,character varying,YES,,NO,,NEVER
+production,billing_history,customer_document_number,varchar,character varying,YES,,NO,,NEVER
+production,billing_history,customer_email,varchar,character varying,YES,,NO,,NEVER
+production,billing_history,invoice_status,varchar,character varying,YES,'not_issued'::character varying,NO,,NEVER
+production,billing_history,invoice_error,text,text,YES,,NO,,NEVER
+development,billing_history,id,uuid,uuid,NO,gen_random_uuid(),NO,,NEVER
+development,billing_history,subscription_id,uuid,uuid,NO,,NO,,NEVER
+development,billing_history,billing_date,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,billing_history,due_date,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,billing_history,amount,numeric,numeric,YES,,NO,,NEVER
+development,billing_history,status,varchar,character varying,YES,'pending'::character varying,NO,,NEVER
+development,billing_history,invoice_number,varchar,character varying,YES,,NO,,NEVER
+development,billing_history,notes,text,text,YES,,NO,,NEVER
+development,billing_history,created_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,billing_history,updated_at,timestamptz,timestamp with time zone,YES,now(),NO,,NEVER
+development,billing_history,payment_method,varchar,character varying,YES,,NO,,NEVER
+development,billing_history,reference,text,text,YES,,NO,,NEVER
+development,billing_history,period_start,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,billing_history,period_end,timestamptz,timestamp with time zone,YES,,NO,,NEVER
+development,billing_history,months_paid,int4,integer,YES,1,NO,,NEVER
+development,billing_history,customer_name,varchar,character varying,YES,,NO,,NEVER
+development,billing_history,customer_document_type,varchar,character varying,YES,,NO,,NEVER
+development,billing_history,customer_document_number,varchar,character varying,YES,,NO,,NEVER
+development,billing_history,customer_email,varchar,character varying,YES,,NO,,NEVER
+development,billing_history,invoice_status,varchar,character varying,YES,'not_issued'::character varying,NO,,NEVER
+development,billing_history,invoice_error,text,text,YES,,NO,,NEVER

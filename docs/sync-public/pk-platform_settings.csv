@@ -1,0 +1,3 @@
+environment,table_name,is_primary,is_unique,columns
+production,platform_settings,true,true,key
+development,platform_settings,true,true,key

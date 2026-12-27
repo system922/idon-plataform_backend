@@ -1,0 +1,2 @@
+schema_name,table_name,trigger_name,tgenabled,tgtype,definition
+tenant_restaurante_de_asados_mileika_2,daily_order_counter,update_daily_order_counter_updated_at,O,19,"CREATE TRIGGER update_daily_order_counter_updated_at BEFORE UPDATE ON tenant_restaurante_de_asados_mileika_2.daily_order_counter FOR EACH ROW EXECUTE FUNCTION tenant_restaurante_de_asados_mileika_2.update_updated_at_column()"
