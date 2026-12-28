@@ -7,6 +7,7 @@ import {
   REFRESH_COOKIE_NAME,
   clearAuthCookies,
   getAccessToken,
+  getRefreshToken,
   setAuthCookies,
 } from '../src/utils/authCookies.js';
 
@@ -16,17 +17,31 @@ function createToken(expiresInSeconds) {
   }, env.jwt.secret);
 }
 
-test('access token is read from the HttpOnly session cookie before bearer compatibility', () => {
+test('Bearer access token takes priority over the compatibility cookie', () => {
   const request = {
     cookies: { [ACCESS_COOKIE_NAME]: 'cookie-token' },
     headers: { authorization: 'Bearer header-token' },
   };
 
-  assert.equal(getAccessToken(request), 'cookie-token');
+  assert.equal(getAccessToken(request), 'header-token');
   assert.equal(getAccessToken({
     cookies: {},
     headers: { authorization: 'Bearer header-token' },
   }), 'header-token');
+});
+
+test('refresh token prefers the session header and body before cookies', () => {
+  assert.equal(getRefreshToken({
+    headers: { 'x-idon-refresh-token': 'header-refresh' },
+    body: { refreshToken: 'body-refresh' },
+    cookies: { [REFRESH_COOKIE_NAME]: 'cookie-refresh' },
+  }), 'header-refresh');
+
+  assert.equal(getRefreshToken({
+    headers: {},
+    body: { refreshToken: 'body-refresh' },
+    cookies: { [REFRESH_COOKIE_NAME]: 'cookie-refresh' },
+  }), 'body-refresh');
 });
 
 test('auth cookies use the configured attributes and JWT expiry', () => {

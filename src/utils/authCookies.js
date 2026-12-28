@@ -22,11 +22,23 @@ function tokenMaxAge(token) {
 }
 
 export function getAccessToken(req) {
-  const cookieToken = req.cookies?.[ACCESS_COOKIE_NAME];
-  if (cookieToken) return cookieToken;
-
   const authHeader = req.headers.authorization || '';
-  return authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7);
+  }
+  return req.cookies?.[ACCESS_COOKIE_NAME] || null;
+}
+
+export function getRefreshToken(req) {
+  const headerToken = req.headers['x-idon-refresh-token'];
+  if (typeof headerToken === 'string' && headerToken) return headerToken;
+
+  const bodyToken = req.body?.refreshToken;
+  if (typeof bodyToken === 'string' && bodyToken) return bodyToken;
+
+  return req.cookies?.[REFRESH_COOKIE_NAME] ||
+    req.cookies?.[LEGACY_REFRESH_COOKIE_NAME] ||
+    null;
 }
 
 export function setAuthCookies(res, { token, refreshToken }) {

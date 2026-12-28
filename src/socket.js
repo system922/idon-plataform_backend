@@ -69,12 +69,16 @@ export function createSocketAuthMiddleware({
   },
 } = {}) {
   return async (socket, next) => {
-  const token = readCookie(
+  const bearerToken = socket.handshake.auth?.token;
+  const cookieToken = readCookie(
     socket.handshake.headers?.cookie,
     'idon_access_token'
   );
+  const token = typeof bearerToken === 'string' && bearerToken
+    ? bearerToken
+    : cookieToken;
     if (typeof token !== 'string' || !token) {
-    return next(new Error('Cookie de sesión requerida'));
+    return next(new Error('Token de sesión requerido'));
     }
 
     let decoded;

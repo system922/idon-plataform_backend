@@ -175,7 +175,7 @@ test('owner socket business context comes from the verified cookie token', async
   assert.ok(!rooms.includes('business:business-b'));
 });
 
-test('socket handshake does not accept tokens from query or auth payload', async () => {
+test('socket handshake accepts a bearer token from auth payload and ignores query token', async () => {
   const socket = createSocket({
     claims: { userId: 'user-a', businessId: 'business-a' },
   });
@@ -189,5 +189,5 @@ test('socket handshake does not accept tokens from query or auth payload', async
     tenantContext: { businessId: 'business-a', schemaName: 'tenant_a' },
   })(socket, error => { middlewareError = error; });
 
-  assert.match(middlewareError.message, /cookie de sesión requerida/i);
+  assert.equal(middlewareError, undefined);
 });

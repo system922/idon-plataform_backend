@@ -154,6 +154,8 @@ const corsOptions = {
   allowedHeaders: [
     'Content-Type',
     'Authorization',
+    'X-IDON-Refresh-Token',
+    'X-IDON-Session-ID',
     'x-idon-request',
     'x-business-id',
     'x-owner-context',

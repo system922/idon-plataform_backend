@@ -24,7 +24,11 @@ import {
   INACTIVE_USER_CODE,
 } from '../utils/authState.js';
 import { hashSecurityValue, recordLoginFailure } from '../services/securityEventService.js';
-import { clearAuthCookies, setAuthCookies } from '../utils/authCookies.js';
+import {
+  clearAuthCookies,
+  getRefreshToken,
+  setAuthCookies,
+} from '../utils/authCookies.js';
 
 const router = express.Router();
 const LOGIN_LIMIT = 10;
@@ -64,7 +68,7 @@ async function enforceAuthRateLimit(req, res, scope, email, limit, windowSeconds
 // ── POST /api/auth/refresh ────────────────────────────────────
 router.post('/refresh', async (req, res, next) => {
   try {
-    const refreshToken = req.cookies?.idon_refresh_token || req.cookies?.refreshToken;
+    const refreshToken = getRefreshToken(req);
     if (!refreshToken) {
       clearAuthCookies(res);
       return res.status(401).json(errorResponse('Refresh token no encontrado', 401));
@@ -72,7 +76,11 @@ router.post('/refresh', async (req, res, next) => {
 
     const result = await authService.refreshAccessToken(refreshToken, req);
     setAuthCookies(res, result);
-    res.json(successResponse({ refreshed: true }, 'Token renovado'));
+    res.json(successResponse({
+      refreshed: true,
+      accessToken: result.token,
+      refreshToken: result.refreshToken,
+    }, 'Token renovado'));
 
   } catch (error) {
     console.error('❌ Error en refresh:', error.message);
@@ -105,7 +113,7 @@ router.post('/refresh', async (req, res, next) => {
 // ── POST /api/auth/logout ────────────────────────────────────
 router.post('/logout', async (req, res, next) => {
   try {
-    const refreshToken = req.cookies?.idon_refresh_token || req.cookies?.refreshToken;
+    const refreshToken = getRefreshToken(req);
     
     if (refreshToken) {
       await authService.invalidateRefreshToken(refreshToken);
@@ -159,6 +167,8 @@ router.post('/login', async (req, res, next) => {
     
     const responseData = {
       user: result.user,
+      accessToken: result.token,
+      refreshToken: result.refreshToken,
       branches,
       businesses: result.businesses || [],
       requiresBusinessSelection: result.requiresBusinessSelection || false,
@@ -259,6 +269,8 @@ router.post('/select-business', authMiddleware, async (req, res, next) => {
     const responseData = {
       user: result.user,
       branches,
+      accessToken: result.token,
+      refreshToken: result.refreshToken,
     };
 
     res.json(successResponse(responseData, 'Business selected'));
@@ -401,6 +413,8 @@ router.post('/select-branch', authMiddleware, async (req, res, next) => {
     setAuthCookies(res, { token: branchToken, refreshToken });
 
     res.json(successResponse({
+      accessToken: branchToken,
+      refreshToken,
       branch: {
         ...rows[0],
         emissionPoints
@@ -509,6 +523,8 @@ router.post('/select-emission-point', authMiddleware, async (req, res, next) => 
     setAuthCookies(res, { token: emissionPointToken, refreshToken });
 
     res.json(successResponse({
+      accessToken: emissionPointToken,
+      refreshToken,
       emissionPoint: rows[0]
     }, 'Emission point selected'));
   } catch (error) {
