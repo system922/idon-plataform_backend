@@ -158,7 +158,17 @@ export const businessContextMiddleware = (req, res, next) => {
 
   resolveTenantContext(req)
     .then(async context => {
-      if (isOwnerBusinessWideRequest(req)) {
+      const isCashAuditRoute =
+        (req.originalUrl?.split('?')[0] || '').includes('/pos/cash-register/audit/');
+      if (
+        isOwnerBusinessWideRequest(req) ||
+        (isCashAuditRoute && (
+          req.user?.isOwner === true ||
+          req.user?.userType === 'owner' ||
+          ['admin', 'administrator', 'administrador']
+            .includes(String(req.user?.roleCode || req.user?.role || '').toLowerCase())
+        ))
+      ) {
         clearBranchContext(req);
         return next();
       }

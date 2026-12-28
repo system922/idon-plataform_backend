@@ -1348,12 +1348,15 @@ router.get('/navigation', async (req, res, next) => {
           !actions.includes('read')
         ) actions.push('read');
         if (!actions.includes('read')) return [];
+        const pageCode = feature.code === 'inventory.recipes'
+          ? 'inventory.composite_products'
+          : feature.code;
         return [{
           id: feature.id,
-          code: feature.code,
+            code: pageCode,
           name: feature.name || feature.code,
           icon_code: feature.icon_code,
-          path: `${basePath}/${feature.code}`,
+            path: `${basePath}/${pageCode}`,
           permissions: {
             canView: actions.includes('read'),
             canCreate: actions.includes('create'),

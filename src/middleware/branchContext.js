@@ -44,6 +44,15 @@ export function createBranchContextMiddleware({
       return res.status(401).json(errorResponse('Authentication required', 401));
     }
 
+    const isOwner =
+      req.user.isOwner === true ||
+      [req.user.roleCode, req.user.role, req.user.userType]
+        .some(role => typeof role === 'string' && role.toLowerCase() === 'owner');
+    if (isOwner) {
+      clearBranchContext(req);
+      return next();
+    }
+
     if (req.method === 'GET' && req.path === '/session/active') {
       return next();
     }

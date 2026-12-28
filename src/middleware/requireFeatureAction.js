@@ -126,6 +126,9 @@ export function requireAnyFeatureAction(
           : denyFeatureAccess(req, res, featureRefs, action, 'Permission denied');
       }
 
+      const isAdministrator = isAdministratorRole(role.roleCode || role.roleName);
+      if (role.isOwner || (administratorBypass && isAdministrator)) return next();
+
       const { rows: activeFeatures } = await query(
         `SELECT f.id::text AS id, f.code
          FROM public.business_features bf
@@ -157,9 +160,6 @@ export function requireAnyFeatureAction(
             hasFeatureAction(role.permissions, feature.code, 'read'))
         );
       if (hasAccountingSriRead) req.accountingSriRead = true;
-
-      const isAdministrator = isAdministratorRole(role.roleCode || role.roleName);
-      if (role.isOwner || (administratorBypass && isAdministrator)) return next();
 
       const allowed = activeFeatures.some(feature =>
         hasFeatureAction(role.permissions, feature.id, action) ||

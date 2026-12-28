@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import bcrypt from 'bcrypt';
 import pool from '../src/config/database.js';
@@ -70,6 +71,17 @@ test('employee login is rejected with a suspension code and no session token', a
   ));
   assert.ok(!statements.some(({ sql }) => sql.includes('FROM public.billing_history')));
   assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO public.refresh_tokens')));
+});
+
+test('schema employee refresh context includes selected branch and business', () => {
+  const source = fs.readFileSync(
+    new URL('../src/services/authService.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(
+    source,
+    /generateRefreshToken\(\s*schemaUser\.id,\s*'schema',\s*biz\.schema_name,\s*branchId,\s*null,\s*biz\.id\s*\)/
+  );
 });
 
 test('employee login is rejected with no-branch code when branch assignments are removed', async t => {

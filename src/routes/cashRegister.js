@@ -2791,7 +2791,6 @@ router.get(
       if (!schema) return res.status(400).json({ error: 'Business context required' });
       const scope = await resolveCashAuditScope(req, schema, {
         wholeBusiness: true,
-        requireEmissionPoint: true,
         sessionId: req.query.session_id,
       });
       if (!scope.allowed) return res.json({ branches: [], emissionPoints: [] });
@@ -2864,7 +2863,6 @@ router.get(
     }
     const scope = await resolveCashAuditScope(req, schema, {
       wholeBusiness: true,
-      requireEmissionPoint: true,
       sessionId: req.query.session_id,
     });
     if (!scope.allowed) return res.json([]);
@@ -3019,7 +3017,6 @@ router.get(
     }
     const scope = await resolveCashAuditScope(req, schema, {
       wholeBusiness: true,
-      requireEmissionPoint: true,
       sessionId: req.query.session_id,
     });
     if (!scope.allowed) return res.json([]);
@@ -3178,7 +3175,6 @@ router.get(
       if (!schema) return res.status(400).json({ error: 'Business context required' });
       const scope = await resolveCashAuditScope(req, schema, {
         wholeBusiness: true,
-        requireEmissionPoint: true,
         sessionId: req.query.session_id,
       });
       if (!scope.allowed) return res.json([]);

@@ -1360,7 +1360,14 @@ export const login = async (email, password) => {
           { expiresIn: env.jwt.expiresIn }
         );
         logger.info(`[LOGIN] Login exitoso como empleado del schema ${biz.schema_name}`);
-        const refreshToken = await generateRefreshToken(schemaUser.id, 'schema', biz.schema_name);
+        const refreshToken = await generateRefreshToken(
+          schemaUser.id,
+          'schema',
+          biz.schema_name,
+          branchId,
+          null,
+          biz.id
+        );
         const mappedBusinesses = [{
           id: biz.id,
           name: biz.name,
@@ -1849,16 +1856,6 @@ export const generateRefreshToken = async (
     const familyId = uuidv4();
 
     await runInTransaction(async client => {
-      await client.query(
-        `UPDATE public.refresh_token_families
-         SET revoked = TRUE,
-             revoked_at = NOW(),
-             revocation_reason = 'replaced'
-         WHERE user_id = $1
-           AND user_source = $2
-           AND revoked = FALSE`,
-        [userId, userSource]
-      );
       await client.query(
         `INSERT INTO public.refresh_token_families
            (family_id, user_id, user_source, schema_name,
@@ -2404,10 +2401,9 @@ export const refreshAccessToken = async (refreshToken, req) => {
       throw error;
     }
     if (error.code === NO_BRANCH_ASSIGNED_CODE) {
-      await invalidateRefreshToken(refreshToken, {
-        strict: true,
-        reason: 'no_branch_assigned',
-      });
+      // Keep the refresh family usable while the branch assignment is corrected.
+      // This avoids logging the employee out and revoking the whole session
+      // for a recoverable branch-context restriction.
       throw error;
     }
     if (error.code === 'STALE_REFRESH_CONTEXT') {

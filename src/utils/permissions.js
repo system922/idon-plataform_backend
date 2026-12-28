@@ -108,9 +108,14 @@ export function validatePermissions(raw) {
 export function getFeatureActions(permissions, featureIdOrCode) {
   if (typeof featureIdOrCode !== 'string' || !featureIdOrCode) return [];
   const actions = new Set();
+  const aliases = featureIdOrCode === 'inventory.composite_products'
+    ? ['inventory.composite_products', 'inventory.recipes']
+    : featureIdOrCode === 'inventory.recipes'
+      ? ['inventory.recipes', 'inventory.composite_products']
+      : [featureIdOrCode];
   for (const modulePermission of normalizePermissions(permissions)) {
     for (const feature of modulePermission.features) {
-      if (feature.id === featureIdOrCode) {
+      if (aliases.includes(feature.id)) {
         feature.actions.forEach(action => actions.add(action));
       }
     }

@@ -6,11 +6,12 @@ import { authMiddleware } from '../middleware/auth.js';
 import { changeRawMaterialStock } from '../services/inventoryStockService.js';
 import { consumeRawMaterialFifoLots } from '../services/rawMaterialFifoService.js';
 import { resolveAdjustmentType } from '../services/adjustmentCatalog.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
 
 const router = express.Router();
 
 // ── GET todas las materias primas ──
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, requireFeatureAction('inventory.recipes', 'read'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const result = await query(`
@@ -26,7 +27,7 @@ router.get('/', authMiddleware, async (req, res) => {
 });
 
 // ── GET materia prima por ID ──
-router.get('/:id', authMiddleware, async (req, res) => {
+router.get('/:id', authMiddleware, requireFeatureAction('inventory.recipes', 'read'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const result = await query(
@@ -43,7 +44,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-router.get('/:id/stock', authMiddleware, async (req, res) => {
+router.get('/:id/stock', authMiddleware, requireFeatureAction('inventory.recipes', 'read'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const branchId = Number(req.user?.branchId) || null;
@@ -104,7 +105,7 @@ router.get('/:id/stock', authMiddleware, async (req, res) => {
 });
 
 // ── POST crear materia prima ──
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware, requireFeatureAction('inventory.recipes', 'create'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { code, name, description, unit, stock, min_stock, unit_cost, barcode, sku } = req.body;
@@ -139,7 +140,7 @@ router.post('/', authMiddleware, async (req, res) => {
   }
 });
 
-router.post('/:id/movements', authMiddleware, async (req, res) => {
+router.post('/:id/movements', authMiddleware, requireFeatureAction('inventory.recipes', 'update'), async (req, res) => {
   let client;
   let transactionStarted = false;
   try {
@@ -258,7 +259,7 @@ router.post('/:id/movements', authMiddleware, async (req, res) => {
 });
 
 // ── PUT actualizar materia prima ──
-router.put('/:id', authMiddleware, async (req, res) => {
+router.put('/:id', authMiddleware, requireFeatureAction('inventory.recipes', 'update'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { code, name, description, unit, stock, min_stock, unit_cost, barcode, sku, is_active } = req.body;
@@ -294,7 +295,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
 });
 
 // ── DELETE (soft delete) materia prima ──
-router.delete('/:id', authMiddleware, async (req, res) => {
+router.delete('/:id', authMiddleware, requireFeatureAction('inventory.recipes', 'delete'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const result = await query(`
@@ -314,7 +315,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-router.post('/composite', authMiddleware, async (req, res) => {
+router.post('/composite', authMiddleware, requireFeatureAction('inventory.recipes', 'create'), async (req, res) => {
   let client;
   let transactionStarted = false;
   try {

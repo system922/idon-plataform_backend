@@ -3,12 +3,13 @@ import express from 'express';
 import { query } from '../config/database.js';
 import { getSchemaName } from '../utils/tenantHelper.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { requireFeatureAction } from '../middleware/requireFeatureAction.js';
 
 const router = express.Router();
 
 /* ── Recipes CRUD ─────────────────────────────────────────────────── */
 
-router.get('/', authMiddleware, async (req, res) => {
+router.get('/', authMiddleware, requireFeatureAction('inventory.recipes', 'read'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     
@@ -40,7 +41,7 @@ router.get('/', authMiddleware, async (req, res) => {
   }
 });
 
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware, requireFeatureAction('inventory.recipes', 'create'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const parsed = parseRecipePayload(req.body);
@@ -77,7 +78,7 @@ router.post('/', authMiddleware, async (req, res) => {
   }
 });
 
-router.put('/:id', authMiddleware, async (req, res) => {
+router.put('/:id', authMiddleware, requireFeatureAction('inventory.recipes', 'update'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const parsed = parseRecipePayload(req.body);
@@ -117,7 +118,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-router.post('/:id/ingredients', authMiddleware, async (req, res) => {
+router.post('/:id/ingredients', authMiddleware, requireFeatureAction('inventory.recipes', 'update'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { raw_material_id, quantity, unit, unit_cost, conversion_factor, total_cost } = req.body;
@@ -165,7 +166,7 @@ router.post('/:id/ingredients', authMiddleware, async (req, res) => {
   }
 });
 
-router.put('/:id/ingredients/:iid', authMiddleware, async (req, res) => {
+router.put('/:id/ingredients/:iid', authMiddleware, requireFeatureAction('inventory.recipes', 'update'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { raw_material_id, quantity, unit, unit_cost, conversion_factor, total_cost } = req.body;
@@ -227,7 +228,7 @@ router.put('/:id/ingredients/:iid', authMiddleware, async (req, res) => {
   }
 });
 
-router.delete('/:id', authMiddleware, async (req, res) => {
+router.delete('/:id', authMiddleware, requireFeatureAction('inventory.recipes', 'delete'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     await query(`
@@ -270,7 +271,7 @@ router.get('/:id/ingredients', authMiddleware, async (req, res) => {
   }
 });
 
-router.post('/:id/ingredients', authMiddleware, async (req, res) => {
+router.post('/:id/ingredients', authMiddleware, requireFeatureAction('inventory.recipes', 'update'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { raw_material_id, quantity, unit, unit_cost } = req.body;
@@ -313,7 +314,7 @@ router.post('/:id/ingredients', authMiddleware, async (req, res) => {
   }
 });
 
-router.put('/:id/ingredients/:iid', authMiddleware, async (req, res) => {
+router.put('/:id/ingredients/:iid', authMiddleware, requireFeatureAction('inventory.recipes', 'update'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     const { raw_material_id, quantity, unit, unit_cost } = req.body;
@@ -365,7 +366,7 @@ router.put('/:id/ingredients/:iid', authMiddleware, async (req, res) => {
   }
 });
 
-router.delete('/:id/ingredients/:iid', authMiddleware, async (req, res) => {
+router.delete('/:id/ingredients/:iid', authMiddleware, requireFeatureAction('inventory.recipes', 'delete'), async (req, res) => {
   try {
     const schema = await getSchemaName(req);
     await query(`DELETE FROM "${schema}".recipe_ingredients WHERE id=$1`, [req.params.iid]);

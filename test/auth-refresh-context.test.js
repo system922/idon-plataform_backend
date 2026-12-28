@@ -3,6 +3,7 @@ import test from 'node:test';
 import jwt from 'jsonwebtoken';
 import pool from '../src/config/database.js';
 import env from '../src/config/env.js';
+import fs from 'node:fs';
 
 process.env.RESEND_API_KEY ||= 'test-key-not-used';
 const { refreshAccessToken } = await import('../src/services/authService.js');
@@ -118,7 +119,22 @@ async function assertRefreshFailsWithoutIssuingTokens(
   assert.equal(signCount, 0);
 }
 
-test('refresh rejects and revokes a token whose branch assignment was removed', async t => {
+test('new device login does not revoke existing refresh families', () => {
+  const source = fs.readFileSync(
+    new URL('../src/services/authService.js', import.meta.url),
+    'utf8'
+  );
+  const generateSection = source.slice(
+    source.indexOf('export const generateRefreshToken'),
+    source.indexOf('export const verifyRefreshToken')
+  );
+  assert.doesNotMatch(
+    generateSection,
+    /UPDATE public\.refresh_token_families[\s\S]*revocation_reason = 'replaced'/
+  );
+});
+
+test('refresh rejects a token whose branch assignment was removed without revoking the family', async t => {
   const statements = stubDatabase(t, []);
 
   await assertRefreshFailsWithoutIssuingTokens(
@@ -127,7 +143,10 @@ test('refresh rejects and revokes a token whose branch assignment was removed', 
   );
 
   assert.ok(statements.some(({ sql }) => sql.includes('user_branch_assignments')));
-  assert.ok(statements.some(({ sql }) => sql.startsWith('UPDATE public.refresh_tokens')));
+  assert.ok(!statements.some(({ sql }) =>
+    sql.includes('UPDATE public.refresh_token_families') &&
+    sql.includes('revoked = TRUE')
+  ));
   assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO public.refresh_tokens')));
 });
 

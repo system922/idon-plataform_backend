@@ -56,7 +56,7 @@ router.use(authMiddleware, (req, res, next) => {
   let featureRefs;
   let action;
   if (req.path === '/warehouses') {
-    featureRefs = ['inventory.physical', 'inventory.adjustments'];
+    featureRefs = ['inventory.physical', 'inventory.adjustments', 'inventory.recipes'];
     action = 'read';
   } else if (req.path === '/adjustment-types') {
     featureRefs = ['inventory.adjustments'];

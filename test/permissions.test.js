@@ -54,6 +54,27 @@ test('canonical actions are filtered at normalization and validated at the API b
   ]).valid, true);
 });
 
+test('composite products feature aliases share role actions', () => {
+  const permissions = normalizePermissions([
+    {
+      modulo: 'inventory',
+      features: [{
+        id: 'inventory.recipes',
+        actions: ['read', 'create', 'update'],
+      }],
+    },
+  ]);
+
+  assert.deepEqual(
+    getFeatureActions(permissions, 'inventory.composite_products'),
+    ['read', 'create', 'update']
+  );
+  assert.equal(
+    hasFeatureAction(permissions, 'inventory.composite_products', 'delete'),
+    false
+  );
+});
+
 test('owner navigation includes active business features without depending on role grants', () => {
   const features = [
     { id: 'feature-a', code: 'reports.sales' },
