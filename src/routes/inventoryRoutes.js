@@ -63,15 +63,19 @@ router.use(authMiddleware, (req, res, next) => {
     action = 'read';
   } else if (req.path.startsWith('/physical')) {
     featureRefs = ['inventory.physical'];
-    if (req.method === 'GET' || req.method === 'HEAD') action = 'read';
-    else if (req.method === 'POST' && /^\/physical\/[^/]+\/(close|reopen)$/.test(req.path)) action = 'update';
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      if (req.path === '/physical') featureRefs.push('reports.inventory');
+      action = 'read';
+    } else if (req.method === 'POST' && /^\/physical\/[^/]+\/(close|reopen)$/.test(req.path)) action = 'update';
     else if (req.method === 'POST') action = 'create';
     else if (req.method === 'PUT' || req.method === 'PATCH') action = 'update';
     else if (req.method === 'DELETE') action = 'delete';
   } else if (req.path.startsWith('/closed') || req.path.startsWith('/movements')) {
     featureRefs = ['inventory.adjustments'];
-    if (req.method === 'GET' || req.method === 'HEAD') action = 'read';
-    else if (req.method === 'POST' && req.path.startsWith('/closed/')) action = 'update';
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      featureRefs.push('reports.inventory');
+      action = 'read';
+    } else if (req.method === 'POST' && req.path.startsWith('/closed/')) action = 'update';
     else if (req.method === 'POST') action = 'create';
     else if (req.method === 'PUT' || req.method === 'PATCH') action = 'update';
     else if (req.method === 'DELETE') action = 'delete';

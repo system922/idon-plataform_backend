@@ -58,7 +58,15 @@ export async function listBusinessUsers(req, res, next) {
          u.is_active AS tenant_active,
          pu.is_active AS account_active,
          COALESCE(bu.is_active, u.is_active) AS business_active,
-         COALESCE(bu.is_owner, FALSE) AS is_owner,
+         CASE
+           WHEN bu.is_owner = TRUE
+             AND (
+               LOWER(COALESCE(pr.code, pr.name, tr.name, '')) = 'owner'
+               OR LOWER(COALESCE(tr.name, '')) = 'owner'
+             )
+           THEN TRUE
+           ELSE FALSE
+         END AS is_owner,
          LOWER(tr.name) AS role_code,
          tr.name AS tenant_role,
          COALESCE(
@@ -74,10 +82,11 @@ export async function listBusinessUsers(req, res, next) {
        LEFT JOIN public.users pu ON pu.id = u.id
        LEFT JOIN public.business_users bu
          ON bu.user_id = u.id AND bu.business_id = $1
+       LEFT JOIN public.roles pr ON pr.id = bu.role_id
        LEFT JOIN ${context.schema}.roles tr ON tr.id = u.role_id
        LEFT JOIN ${context.schema}.user_branch_assignments uba ON uba.user_id = u.id
        LEFT JOIN ${context.schema}.branches b ON b.id = uba.branch_id
-       GROUP BY u.id, pu.is_active, bu.is_active, bu.is_owner, tr.name
+       GROUP BY u.id, pu.is_active, bu.is_active, bu.is_owner, pr.code, pr.name, tr.name
        ORDER BY u.first_name, u.last_name, u.email`,
       [context.businessId]
     );
@@ -228,14 +237,20 @@ export async function updateUserBranches(req, res, next) {
   try {
     const result = await runInTransaction(async client => {
       const { rows: memberRows } = await client.query(
-        `SELECT is_owner
-         FROM public.business_users
-         WHERE business_id = $1
-           AND user_id = $2
+        `SELECT bu.is_owner,
+                LOWER(COALESCE(pr.code, pr.name, '')) AS public_role_code
+         FROM public.business_users bu
+         LEFT JOIN public.roles pr ON pr.id = bu.role_id
+         WHERE bu.business_id = $1
+           AND bu.user_id = $2
          LIMIT 1`,
         [context.businessId, userId]
       );
-      if (memberRows.length > 0 && memberRows[0].is_owner) {
+      if (
+        memberRows.length > 0 &&
+        memberRows[0].is_owner &&
+        memberRows[0].public_role_code === 'owner'
+      ) {
         return { ownerUser: true };
       }
 

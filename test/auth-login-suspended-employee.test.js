@@ -71,3 +71,62 @@ test('employee login is rejected with a suspension code and no session token', a
   assert.ok(!statements.some(({ sql }) => sql.includes('FROM public.billing_history')));
   assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO public.refresh_tokens')));
 });
+
+test('employee login is rejected with no-branch code when branch assignments are removed', async t => {
+  const password = 'valid-password';
+  const passwordHash = await bcrypt.hash(password, 4);
+  const statements = [];
+  pool.query = async (sql, params) => {
+    statements.push({ sql, params });
+
+    if (sql.includes('FROM public.admin_users')) return { rows: [] };
+    if (sql.includes('FROM public.users u')) return { rows: [] };
+    if (sql.includes('FROM public.businesses b')) {
+      return {
+        rows: [{
+          id: 'business-active',
+          slug: 'active-business',
+          name: 'Active Business',
+          schema_name: 'tenant_active',
+          is_active: true,
+          is_verified: true,
+          subscription_status: 'active',
+          suspended_at: null,
+          membership_is_active: true,
+        }],
+      };
+    }
+    if (sql.includes('FROM "tenant_active".users')) {
+      return {
+        rows: [{
+          id: 'employee-2',
+          email: 'employee-no-branch@example.test',
+          password_hash: passwordHash,
+          first_name: 'Test',
+          last_name: 'Employee',
+          is_active: true,
+          role_id: 3,
+        }],
+      };
+    }
+    if (sql.includes('user_branch_assignments')) return { rows: [] };
+    if (sql.includes('FROM "tenant_active".roles')) return { rows: [] };
+    if (sql.startsWith('INSERT INTO public.refresh_tokens')) {
+      return { rows: [], rowCount: 1 };
+    }
+
+    throw new Error(`Unexpected mocked query: ${sql}`);
+  };
+  t.after(() => {
+    pool.query = originalPoolQuery;
+  });
+
+  await assert.rejects(
+    login('employee-no-branch@example.test', password),
+    error => error.code === 'NO_BRANCH_ASSIGNED' &&
+      error.statusCode === 403 &&
+      error.message.includes('Sin sucursal asignada')
+  );
+  assert.ok(!statements.some(({ sql }) => sql.includes('FROM public.billing_history')));
+  assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO public.refresh_tokens')));
+});

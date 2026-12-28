@@ -1278,6 +1278,12 @@ export const login = async (email, password) => {
         }
         if (biz.membership_is_active === false) return { kind: 'inactive' };
 
+        const assignedBranches = await findActiveAssignedBranches(
+          biz.schema_name,
+          schemaUser.id
+        );
+        if (assignedBranches.length === 0) throw createNoBranchAssignedError();
+
         if (!isBusinessUnavailable) {
           const subIdResult = await query(
             `SELECT id FROM public.subscriptions WHERE business_id = $1 ORDER BY created_at DESC LIMIT 1`,
@@ -1320,11 +1326,6 @@ export const login = async (email, password) => {
           return { kind: 'skip' };
         }
 
-        const assignedBranches = await findActiveAssignedBranches(
-          biz.schema_name,
-          schemaUser.id
-        );
-        if (assignedBranches.length === 0) throw createNoBranchAssignedError();
         if (isBusinessUnavailable) {
           const error = new Error(
             isSuspendedBusiness
@@ -1402,7 +1403,12 @@ export const login = async (email, password) => {
           },
         };
       } catch (err) {
-        if (err.statusCode === 403) throw err;
+        if (err.code === NO_BRANCH_ASSIGNED_CODE) {
+          return { kind: 'no_branch', error: err };
+        }
+        if (err.statusCode === 403) {
+          return { kind: 'business_status', error: err };
+        }
         logger.debug(`[LOGIN] Schema ${biz.schema_name} error: ${err.message}`);
         return { kind: 'skip' };
       }
@@ -1410,6 +1416,13 @@ export const login = async (email, password) => {
   );
   const tenantSuccess = tenantCandidates.find(candidate => candidate.kind === 'success');
   if (tenantSuccess) return tenantSuccess.result;
+
+  const noBranchCandidate = tenantCandidates.find(candidate => candidate.kind === 'no_branch');
+  if (noBranchCandidate) throw noBranchCandidate.error;
+
+  const businessStatusCandidate = tenantCandidates.find(candidate => candidate.kind === 'business_status');
+  if (businessStatusCandidate) throw businessStatusCandidate.error;
+
   const inactiveTenantAccountFound = tenantCandidates.some(candidate => candidate.kind === 'inactive');
 
   if (inactiveTenantAccountFound) {

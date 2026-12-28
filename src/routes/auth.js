@@ -202,6 +202,15 @@ router.post('/login', async (req, res, next) => {
           );
         }
       }
+      if (
+        error.message === 'Usuario no registrado' ||
+        error.message === 'User not registered'
+      ) {
+        return res.status(401).json({
+          ...errorResponse(error.message, 401),
+          code: 'USER_NOT_REGISTERED',
+        });
+      }
       return res.status(401).json(errorResponse(error.message, 401));
     }
     if (error.statusCode === 403 || 
