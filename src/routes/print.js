@@ -52,15 +52,6 @@ export function normalizePemCertificate(rawCertificate) {
 
 // Obtener certificado desde archivo o variable
 export const getCert = () => {
-  const envCertificate = process.env.QZ_CERT;
-  if (envCertificate) {
-    try {
-      return normalizePemCertificate(envCertificate);
-    } catch (error) {
-      console.warn('[QZ] ⚠️ QZ_CERT inválido; se usará el archivo de respaldo:', error.message);
-    }
-  }
-
   try {
     const CERT_PATH = process.env.QZ_CERT_PATH || path.resolve(__dirname, '../credentials/override.crt');
     if (!fs.existsSync(CERT_PATH)) {
@@ -69,7 +60,31 @@ export const getCert = () => {
     }
 
     const cert = fs.readFileSync(CERT_PATH, 'utf8');
-    return normalizePemCertificate(cert);
+    const pinnedCertificate = normalizePemCertificate(cert);
+
+    const envCertificate = process.env.QZ_CERT;
+    if (!envCertificate) {
+      return pinnedCertificate;
+    }
+
+    try {
+      const envNormalized = normalizePemCertificate(envCertificate);
+      const pinned = new crypto.X509Certificate(pinnedCertificate);
+      const fromEnvironment = new crypto.X509Certificate(envNormalized);
+
+      if (pinned.fingerprint256 === fromEnvironment.fingerprint256) {
+        return pinnedCertificate;
+      }
+
+      console.warn(
+        '[QZ] ⚠️ QZ_CERT no coincide con el certificado aprobado; se usará override.crt:',
+        fromEnvironment.fingerprint256
+      );
+    } catch (error) {
+      console.warn('[QZ] ⚠️ QZ_CERT inválido; se usará override.crt:', error.message);
+    }
+
+    return pinnedCertificate;
   } catch (e) {
     console.error('[QZ] ❌ Error en getCert:', e.message);
     throw e;
@@ -78,8 +93,17 @@ export const getCert = () => {
 
 const getPrivateKey = () => {
   try {
+    const cert = new crypto.X509Certificate(getCert());
+    const publicKeyDer = cert.publicKey.export({ type: 'spki', format: 'der' });
+    const privateKeyMatchesCertificate = (privateKey) =>
+      crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).equals(publicKeyDer);
+
     if (process.env.QZ_KEY) {
-      return normalizePemPrivateKey(process.env.QZ_KEY);
+      const envKey = normalizePemPrivateKey(process.env.QZ_KEY);
+      if (privateKeyMatchesCertificate(envKey)) {
+        return envKey;
+      }
+      console.warn('[QZ] ⚠️ QZ_KEY no corresponde al certificado aprobado; se usará server.key');
     }
 
     const KEY_PATH = process.env.QZ_KEY_PATH || path.resolve(__dirname, '../credentials/server.key');
@@ -90,7 +114,11 @@ const getPrivateKey = () => {
     }
 
     const key = fs.readFileSync(KEY_PATH, 'utf8');
-    return normalizePemPrivateKey(key);
+    const pinnedKey = normalizePemPrivateKey(key);
+    if (!privateKeyMatchesCertificate(pinnedKey)) {
+      throw new Error('La clave privada server.key no corresponde al certificado QZ aprobado');
+    }
+    return pinnedKey;
   } catch (e) {
     console.error('[QZ] ❌ Error en getPrivateKey:', e.message);
     throw e;

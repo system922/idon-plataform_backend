@@ -72,3 +72,4 @@ test('falls back to the valid certificate file when QZ_CERT is truncated', () =>
     }
   }
 });
+
