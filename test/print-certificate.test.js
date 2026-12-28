@@ -57,18 +57,31 @@ test('rejects an undecodable QZ private key with a configuration error', () => {
   );
 });
 
-test('falls back to the valid certificate file when QZ_CERT is truncated', () => {
+test('ignores QZ_CERT and uses override.crt exclusively', () => {
   const previousCertificate = process.env.QZ_CERT;
+  const previousCertPath = process.env.QZ_CERT_PATH;
   process.env.QZ_CERT = '-----BEGIN CERTIFICATE-----';
+  process.env.QZ_CERT_PATH = '/tmp/invalid-certificate.pem';
 
   try {
     const certificate = getCert();
     assert.doesNotThrow(() => normalizePemCertificate(certificate));
+    assert.equal(
+      new crypto.X509Certificate(certificate).fingerprint256,
+      new crypto.X509Certificate(
+        fs.readFileSync(path.resolve(__dirname, '../src/credentials/override.crt'), 'utf8')
+      ).fingerprint256
+    );
   } finally {
     if (previousCertificate === undefined) {
       delete process.env.QZ_CERT;
     } else {
       process.env.QZ_CERT = previousCertificate;
+    }
+    if (previousCertPath === undefined) {
+      delete process.env.QZ_CERT_PATH;
+    } else {
+      process.env.QZ_CERT_PATH = previousCertPath;
     }
   }
 });

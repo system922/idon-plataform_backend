@@ -53,38 +53,14 @@ export function normalizePemCertificate(rawCertificate) {
 // Obtener certificado desde archivo o variable
 export const getCert = () => {
   try {
-    const CERT_PATH = process.env.QZ_CERT_PATH || path.resolve(__dirname, '../credentials/override.crt');
+    const CERT_PATH = path.resolve(__dirname, '../credentials/override.crt');
     if (!fs.existsSync(CERT_PATH)) {
       console.error('[QZ] ❌ El archivo NO existe en:', CERT_PATH);
       throw new Error(`Archivo no encontrado: ${CERT_PATH}`);
     }
 
     const cert = fs.readFileSync(CERT_PATH, 'utf8');
-    const pinnedCertificate = normalizePemCertificate(cert);
-
-    const envCertificate = process.env.QZ_CERT;
-    if (!envCertificate) {
-      return pinnedCertificate;
-    }
-
-    try {
-      const envNormalized = normalizePemCertificate(envCertificate);
-      const pinned = new crypto.X509Certificate(pinnedCertificate);
-      const fromEnvironment = new crypto.X509Certificate(envNormalized);
-
-      if (pinned.fingerprint256 === fromEnvironment.fingerprint256) {
-        return pinnedCertificate;
-      }
-
-      console.warn(
-        '[QZ] ⚠️ QZ_CERT no coincide con el certificado aprobado; se usará override.crt:',
-        fromEnvironment.fingerprint256
-      );
-    } catch (error) {
-      console.warn('[QZ] ⚠️ QZ_CERT inválido; se usará override.crt:', error.message);
-    }
-
-    return pinnedCertificate;
+    return normalizePemCertificate(cert);
   } catch (e) {
     console.error('[QZ] ❌ Error en getCert:', e.message);
     throw e;
