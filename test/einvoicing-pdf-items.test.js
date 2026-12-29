@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveInvoicePdfItems } from '../src/services/einvoicingService.js';
+import {
+  calculateInvoicePdfSubtotalBeforeDiscount,
+  resolveInvoicePdfItems,
+} from '../src/services/einvoicingService.js';
+
+test('invoice PDF subtotal before discount sums quantity times unit price', () => {
+  const items = [
+    { cantidad: 20, unitPrice: 2.2, descuento: 15.84, lineTotal: 28.16 },
+    { cantidad: 6, unitPrice: 17.47, descuento: 37.64, lineTotal: 67.18 },
+  ];
+
+  assert.equal(calculateInvoicePdfSubtotalBeforeDiscount(items), 148.82);
+});
 
 test('invoice PDF restores a line discount from stored net item subtotal', () => {
   const [item] = resolveInvoicePdfItems([{

@@ -1327,6 +1327,13 @@ function roundInvoicePdfMoney(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 }
 
+export function calculateInvoicePdfSubtotalBeforeDiscount(items) {
+  return roundInvoicePdfMoney(items.reduce(
+    (sum, item) => sum + roundInvoicePdfMoney(item.cantidad * item.unitPrice),
+    0
+  ));
+}
+
 export function resolveInvoicePdfItems(xmlItems, storedItemsValue, totalDiscount) {
   const parsedStoredItems = typeof storedItemsValue === 'string'
     ? JSON.parse(storedItemsValue)
@@ -1504,6 +1511,7 @@ export async function generateInvoicePdf(schema, invoiceId) {
   }
   
   const ivaRates = Object.keys(subtotalByRate).map(Number).sort((a, b) => b - a);
+  const subtotalBeforeDiscount = calculateInvoicePdfSubtotalBeforeDiscount(pdfItems);
 
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
@@ -1791,6 +1799,8 @@ export async function generateInvoicePdf(schema, invoiceId) {
 
     const totRows = [];
     
+    totRows.push(['SUBTOTAL SIN DESCUENTO', subtotalBeforeDiscount.toFixed(2)]);
+
     for (const rate of ivaRates) {
       const subtotalRate = subtotalByRate[rate] || 0;
       if (subtotalRate > 0) {
