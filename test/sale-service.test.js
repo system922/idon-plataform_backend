@@ -412,6 +412,31 @@ test('mixed sale records immediate and credit portions', async () => {
   assert.equal(client.state.receivables.length, 1);
 });
 
+test('discounted credit sale calculates the receivable from the final sale total', async () => {
+  const client = createSaleMock();
+  const result = await createSale({
+    schemaName: 'tenant_test',
+    businessId: 'b1',
+    branchId: 1,
+    emissionPointId: 8,
+    userId: 'u1',
+    cashSessionId: 'session-1',
+    customerId: 'c1',
+    discountAmount: 10,
+    items: [{ productId: 'p1', quantity: 1, unitPrice: 100, taxRate: 15, ivaAmount: 15 }],
+    payments: [
+      { method: 'cash', amount: 40 },
+      { method: 'credit', amount: 70 }
+    ],
+    client
+  });
+
+  assert.equal(result.total, 103.5);
+  assert.equal(result.creditAmount, 63.5);
+  assert.equal(result.receivable.amount, 63.5);
+  assert.equal(client.state.payments[0].amount, 40);
+});
+
 test('credit sale persists the receivable due date', async () => {
   const client = createSaleMock();
   await createSale({

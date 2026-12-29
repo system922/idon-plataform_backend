@@ -158,6 +158,32 @@ export async function emitCreditInvoiceForSale({
   authenticatedBranchId,
   authenticatedUserId
 }) {
+  const originalSubtotal = Math.round(items.reduce((sum, item) =>
+    sum + item.quantity * item.unitPrice - item.discount, 0) * 100) / 100;
+  const invoiceItems = items.map(item => {
+    const itemSubtotal = Math.round(
+      (item.quantity * item.unitPrice - item.discount) * 100
+    ) / 100;
+    const itemDiscount = originalSubtotal > 0
+      ? Math.round(discountAmount * (itemSubtotal / originalSubtotal) * 100) / 100
+      : 0;
+    const discountedSubtotal = Math.round(
+      Math.max(0, itemSubtotal - itemDiscount) * 100
+    ) / 100;
+    const discountedTax = itemSubtotal > 0
+      ? Math.round(item.ivaAmount * (discountedSubtotal / itemSubtotal) * 100) / 100
+      : 0;
+    return {
+      code: item.code || 'PROD',
+      description: item.productName || 'Producto',
+      qty: item.quantity,
+      unit_price: item.unitPrice,
+      subtotal: discountedSubtotal,
+      iva_amount: discountedTax,
+      iva_rate_pct: item.taxRate
+    };
+  });
+
   return emitInvoice(schemaName, {
     order_id: orderId,
     authenticated_branch_id: authenticatedBranchId,
@@ -167,15 +193,7 @@ export async function emitCreditInvoiceForSale({
       customerName,
       customerEmail
     ),
-    items: items.map(item => ({
-      code: item.code || 'PROD',
-      description: item.productName || 'Producto',
-      qty: item.quantity,
-      unit_price: item.unitPrice,
-      subtotal: item.lineTotal - item.ivaAmount,
-      iva_amount: item.ivaAmount,
-      iva_rate_pct: item.taxRate
-    })),
+    items: invoiceItems,
     subtotal,
     iva_amount: taxAmount,
     total,
@@ -272,26 +290,34 @@ export async function createSale({
     creditMethods.has(String(payment.method).toLowerCase()));
   const immediatePayments = normalizedPayments.filter(payment =>
     !creditMethods.has(String(payment.method).toLowerCase()));
-  const creditAmount = Math.round(creditPayments.reduce((sum, payment) =>
+  let creditAmount = Math.round(creditPayments.reduce((sum, payment) =>
     sum + payment.amount, 0) * 100) / 100;
   const paidAmount = Math.round(immediatePayments.reduce((sum, payment) =>
     sum + payment.amount, 0) * 100) / 100;
+  if (creditPayments.length > 0) {
+    if (paidAmount > total + EPSILON) {
+      throw saleError('El monto pagado no puede superar el total de la venta', 400);
+    }
+    creditAmount = Math.round(Math.max(0, total - paidAmount) * 100) / 100;
+    normalizedPayments = [
+      ...immediatePayments,
+      ...(creditAmount > EPSILON
+        ? [{ ...creditPayments[0], amount: creditAmount }]
+        : [])
+    ];
+  } else if (Math.abs(paidAmount - total) > EPSILON) {
+    throw saleError('La suma de pagos debe ser igual al total de la venta', 400);
+  }
   const receivableDueDate = creditAmount > EPSILON
     ? normalizeDueDate(dueDate)
     : null;
 
-  if (creditAmount > total + EPSILON) {
-    throw saleError('El monto a crédito no puede superar el total', 400);
-  }
-  if (paidAmount + creditAmount < total - EPSILON ||
-      paidAmount + creditAmount > total + EPSILON) {
-    throw saleError('La suma de pagos debe ser igual al total de la venta', 400);
-  }
   if (creditAmount <= EPSILON && immediatePayments.length === 0) {
     throw saleError('La venta requiere pagos inmediatos o crédito válido', 400);
   }
 
-  normalizedPayments = immediatePayments;
+  normalizedPayments = normalizedPayments.filter(payment =>
+    !creditMethods.has(String(payment.method).toLowerCase()));
   const ownedClient = client || await getClient();
   let transactionStarted = false;
   try {
