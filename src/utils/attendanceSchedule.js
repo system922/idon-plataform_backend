@@ -16,15 +16,25 @@ export function createScheduleNovelty(type, actualTime, expectedTimes) {
     .map(time => ({ time, seconds: getSecondsFromTime(time) }))
     .filter(item => item.seconds !== null)
     .sort((left, right) => left.seconds - right.seconds);
-  const planned = type === 'check_out'
-    ? plannedTimes[plannedTimes.length - 1]
-    : plannedTimes[0];
+  if (['lunch_out', 'lunch_in'].includes(type) && plannedTimes.length < 2) return null;
+  const plannedIndex = type === 'check_out'
+    ? plannedTimes.length - 1
+    : type === 'lunch_in'
+      ? 1
+      : 0;
+  const planned = plannedTimes[plannedIndex];
   if (!planned) return null;
 
   const differenceMinutes = Math.round(Math.abs(actualSeconds - planned.seconds) / 60);
   if (differenceMinutes <= ATTENDANCE_SCHEDULE_TOLERANCE_MINUTES) return null;
 
-  const markName = type === 'check_in' ? 'Entrada' : 'Salida';
+  const markNames = {
+    check_in: 'Entrada',
+    lunch_out: 'Salida a almuerzo',
+    lunch_in: 'Regreso de almuerzo',
+    check_out: 'Salida',
+  };
+  const markName = markNames[type] || 'Salida';
   const duration = differenceMinutes >= 60
     ? `${Math.floor(differenceMinutes / 60)}:${String(differenceMinutes % 60).padStart(2, '0')}`
     : `${differenceMinutes} min`;

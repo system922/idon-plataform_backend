@@ -18,11 +18,14 @@ function isValidDate(value) {
 }
 
 async function getScheduledTimes(schema, employeeId, type, dbQuery = query) {
-  if (type !== 'check_in' && type !== 'check_out') return null;
+  if (!['check_in', 'lunch_out', 'lunch_in', 'check_out'].includes(type)) return null;
   const { rows } = await dbQuery(
     `SELECT ARRAY_AGG(
-       TO_CHAR(CASE WHEN $2 = 'check_in' THEN shift_start ELSE shift_end END, 'HH24:MI')
-       ORDER BY CASE WHEN $2 = 'check_in' THEN shift_start ELSE shift_end END
+       TO_CHAR(
+         CASE WHEN $2 IN ('check_in', 'lunch_in') THEN shift_start ELSE shift_end END,
+         'HH24:MI'
+       )
+       ORDER BY CASE WHEN $2 IN ('check_in', 'lunch_in') THEN shift_start ELSE shift_end END
      ) AS expected_times
      FROM ${schema}.employee_schedules
      WHERE employee_id = $1 AND schedule_date = CURRENT_DATE`,
@@ -32,7 +35,12 @@ async function getScheduledTimes(schema, employeeId, type, dbQuery = query) {
 }
 
 async function getCurrentTime(dbQuery = query) {
-  const { rows } = await dbQuery(`SELECT TO_CHAR(CURRENT_TIME, 'HH24:MI:SS') AS current_time`);
+  const { rows } = await dbQuery(
+    `SELECT TO_CHAR(
+       CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil',
+       'HH24:MI:SS'
+     ) AS current_time`
+  );
   return rows[0]?.current_time || null;
 }
 
@@ -142,7 +150,12 @@ router.get('/history', authMiddleware, async (req, res) => {
                 MAX(event_time) FILTER (WHERE type = 'lunch_out') AS salida_almuerzo,
                 MAX(event_time) FILTER (WHERE type = 'lunch_in') AS entrada_almuerzo,
                 MAX(event_time) FILTER (WHERE type = 'check_out') AS salida,
-                STRING_AGG(DISTINCT NULLIF(notes, ''), ' · ') AS notes
+                STRING_AGG(DISTINCT NULLIF(ar.notes, ''), ' · ') AS notes,
+                JSON_AGG(JSON_BUILD_OBJECT(
+                  'type', ar.type,
+                  'event_time', ar.event_time,
+                  'notes', ar.notes
+                ) ORDER BY ar.event_time) AS events
          FROM "${schema}".attendance_records ar
          ${attendanceConditions.length ? `WHERE ${attendanceConditions.join(' AND ')}` : ''}
          GROUP BY employee_id, DATE(event_time)
@@ -156,7 +169,11 @@ router.get('/history', authMiddleware, async (req, res) => {
        )
        SELECT e.id AS employee_id, e.full_name, e.position,
               e.document_number AS cedula, d.attendance_date,
-              a.entrada, a.salida_almuerzo, a.entrada_almuerzo, a.salida, a.notes
+              a.entrada, a.salida_almuerzo, a.entrada_almuerzo, a.salida, a.notes, a.events,
+              (SELECT SUM(wh.hours)::float
+               FROM "${schema}".worked_hours wh
+               WHERE wh.employee_id = d.employee_id
+                 AND wh.worked_date = d.attendance_date) AS worked_hours
        FROM employee_days d
        JOIN "${schema}".employees e ON e.id = d.employee_id
        LEFT JOIN attendance_by_day a

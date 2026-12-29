@@ -146,6 +146,24 @@ test('real tenant migrations are repeatable and provisioning creates matching wa
           destination_branch_id INTEGER REFERENCES "${existingSchema}".branches(id),
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+        CREATE TABLE "${existingSchema}".purchase_order_item_suppliers (
+          unit_cost NUMERIC(12,2)
+        );
+        CREATE TABLE "${existingSchema}".purchase_receipt_items (
+          unit_cost NUMERIC(12,2)
+        );
+        CREATE TABLE "${existingSchema}".purchase_receipt_items_comm (
+          unit_cost NUMERIC(12,2)
+        );
+        CREATE TABLE "${existingSchema}".purchase_receipt_items_man (
+          unit_cost NUMERIC(12,2)
+        );
+        CREATE TABLE "${existingSchema}".product_supplier_history (
+          last_unit_cost NUMERIC(12,2)
+        );
+        CREATE TABLE "${existingSchema}".raw_material_supplier_history (
+          last_unit_cost NUMERIC(12,2)
+        );
         CREATE TABLE "${existingSchema}".fifo_lots (
           id UUID PRIMARY KEY,
           product_id UUID NOT NULL REFERENCES "${existingSchema}".products(id),
@@ -222,6 +240,19 @@ test('real tenant migrations are repeatable and provisioning creates matching wa
          VALUES ($1, 'Histórica', 11)`,
         [rawMaterialId]
       );
+      const receivingCostColumns = [
+        ['purchase_order_item_suppliers', 'unit_cost'],
+        ['purchase_receipt_items', 'unit_cost'],
+        ['purchase_receipt_items_comm', 'unit_cost'],
+        ['purchase_receipt_items_man', 'unit_cost'],
+        ['product_supplier_history', 'last_unit_cost'],
+        ['raw_material_supplier_history', 'last_unit_cost']
+      ];
+      for (const [tableName, columnName] of receivingCostColumns) {
+        await fixtureClient.query(
+          `INSERT INTO "${existingSchema}"."${tableName}" ("${columnName}") VALUES (0)`
+        );
+      }
       await fixtureClient.query('COMMIT');
 
       const firstProductStockSnapshot = await fixtureClient.query(
@@ -257,6 +288,115 @@ test('real tenant migrations are repeatable and provisioning creates matching wa
         fileName: '00005-warehouse-inventory-operations.sql'
       });
       assert.equal(migration05.applied, true);
+      const costMigration = await migrateTenantFile({
+        schemaName: existingSchema,
+        businessId: existingBusinessId,
+        moduleName: 'core',
+        fileName: '00044-inventory-cost-precision-5.sql'
+      });
+      assert.equal(costMigration.applied, true);
+      const supplierCostMigration = await migrateTenantFile({
+        schemaName: existingSchema,
+        businessId: existingBusinessId,
+        moduleName: 'core',
+        fileName: '00045-supplier-receiving-cost-precision-5.sql'
+      });
+      assert.equal(supplierCostMigration.applied, true);
+
+      const receivingCostColumnTypes = await fixtureClient.query(
+        `SELECT table_name, column_name, numeric_precision, numeric_scale
+         FROM information_schema.columns
+         WHERE table_schema = $1
+           AND (table_name, column_name) IN (
+             ('purchase_order_item_suppliers', 'unit_cost'),
+             ('purchase_receipt_items', 'unit_cost'),
+             ('purchase_receipt_items_comm', 'unit_cost'),
+             ('purchase_receipt_items_man', 'unit_cost'),
+             ('product_supplier_history', 'last_unit_cost'),
+             ('raw_material_supplier_history', 'last_unit_cost')
+           )`,
+        [existingSchema]
+      );
+      assert.equal(receivingCostColumnTypes.rows.length, receivingCostColumns.length);
+      for (const column of receivingCostColumnTypes.rows) {
+        assert.deepEqual(
+          [Number(column.numeric_precision), Number(column.numeric_scale)],
+          [16, 5],
+          `${column.table_name}.${column.column_name} numeric precision`
+        );
+      }
+      for (const [tableName, columnName] of receivingCostColumns) {
+        await fixtureClient.query(
+          `UPDATE "${existingSchema}"."${tableName}"
+           SET "${columnName}" = 0.01385`
+        );
+      }
+      const persistedReceivingCosts = await fixtureClient.query(
+        `SELECT
+           (SELECT unit_cost::text FROM "${existingSchema}".purchase_order_item_suppliers LIMIT 1) AS supplier_cost,
+           (SELECT unit_cost::text FROM "${existingSchema}".purchase_receipt_items LIMIT 1) AS receipt_cost,
+           (SELECT unit_cost::text FROM "${existingSchema}".purchase_receipt_items_comm LIMIT 1) AS commercial_cost,
+           (SELECT unit_cost::text FROM "${existingSchema}".purchase_receipt_items_man LIMIT 1) AS manufactured_cost,
+           (SELECT last_unit_cost::text FROM "${existingSchema}".product_supplier_history LIMIT 1) AS product_history_cost,
+           (SELECT last_unit_cost::text FROM "${existingSchema}".raw_material_supplier_history LIMIT 1) AS material_history_cost`
+      );
+      assert.deepEqual(
+        Object.values(persistedReceivingCosts.rows[0]),
+        Array(receivingCostColumns.length).fill('0.01385')
+      );
+
+      const costColumns = await fixtureClient.query(
+        `SELECT table_name, column_name, numeric_precision, numeric_scale
+         FROM information_schema.columns
+         WHERE table_schema = $1
+           AND (table_name, column_name) IN (
+             ('products', 'unit_cost'),
+             ('inventory_movements', 'unit_cost'),
+             ('raw_materials', 'unit_cost'),
+             ('raw_material_movements', 'unit_cost'),
+             ('raw_material_stock', 'average_unit_cost'),
+             ('stock_transfer_items', 'unit_cost'),
+             ('fifo_lots', 'unit_cost')
+           )`,
+        [existingSchema]
+      );
+      assert.equal(costColumns.rows.length, 7);
+      for (const column of costColumns.rows) {
+        assert.deepEqual(
+          [Number(column.numeric_precision), Number(column.numeric_scale)],
+          [16, 5],
+          `${column.table_name}.${column.column_name} numeric precision`
+        );
+      }
+
+      await fixtureClient.query(
+        `UPDATE "${existingSchema}".products SET unit_cost = 0.01385 WHERE id = $1`,
+        [productId]
+      );
+      await fixtureClient.query(
+        `UPDATE "${existingSchema}".raw_materials SET unit_cost = 0.01385 WHERE id = $1`,
+        [rawMaterialId]
+      );
+      await fixtureClient.query(
+        `UPDATE "${existingSchema}".inventory_movements SET unit_cost = 0.01385 WHERE product_id = $1`,
+        [productId]
+      );
+      await fixtureClient.query(
+        `UPDATE "${existingSchema}".fifo_lots SET unit_cost = 0.01385 WHERE product_id = $1`,
+        [productId]
+      );
+      const persistedCosts = await fixtureClient.query(
+        `SELECT
+           (SELECT unit_cost::text FROM "${existingSchema}".products WHERE id = $1) AS product_cost,
+           (SELECT unit_cost::text FROM "${existingSchema}".raw_materials WHERE id = $2) AS material_cost,
+           (SELECT unit_cost::text FROM "${existingSchema}".inventory_movements WHERE product_id = $1 LIMIT 1) AS movement_cost,
+           (SELECT unit_cost::text FROM "${existingSchema}".fifo_lots WHERE product_id = $1 LIMIT 1) AS fifo_cost`,
+        [productId, rawMaterialId]
+      );
+      assert.deepEqual(
+        Object.values(persistedCosts.rows[0]),
+        ['0.01385', '0.01385', '0.01385', '0.01385']
+      );
 
       const existingSnapshot = await fixtureClient.query(
         `SELECT

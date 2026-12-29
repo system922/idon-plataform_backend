@@ -42,6 +42,8 @@ const coreMigrationRequirements = new Map([
   ['00023-cash-register-opening-context.sql', ['pos']],
   ['00024-cash-drawer-session-movements.sql', ['pos', 'activos_retornables']],
   ['00029-physical-raw-material-inventories.sql', ['inventory']],
+  ['00044-inventory-cost-precision-5.sql', ['inventory', 'purchases', 'activos_retornables']],
+  ['00045-supplier-receiving-cost-precision-5.sql', ['suppliers', 'purchases', 'activos_retornables']],
 ]);
 const getProvisionerModules = activeModules => {
   const modules = new Set(activeModules);

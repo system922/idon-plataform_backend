@@ -34,6 +34,27 @@ test('check-out uses the latest shift end instead of the closest time', () => {
   );
 });
 
+test('lunch-out compares with the first shift end and reports late marking', () => {
+  assert.equal(
+    createScheduleNovelty('lunch_out', '13:56:38', ['12:00', '17:00']),
+    'Novedad: Salida a almuerzo con 1:57 de retraso respecto al horario programado (12:00).'
+  );
+});
+
+test('lunch-in compares with the second shift start', () => {
+  assert.equal(
+    createScheduleNovelty('lunch_in', '14:15:00', ['08:00', '14:00']),
+    'Novedad: Regreso de almuerzo con 15 min de retraso respecto al horario programado (14:00).'
+  );
+});
+
+test('late check-out compares with the final scheduled shift end', () => {
+  assert.equal(
+    createScheduleNovelty('check_out', '17:16:00', ['12:00', '17:00']),
+    'Novedad: Salida con 16 min de retraso respecto al horario programado (17:00).'
+  );
+});
+
 test('invalid or missing time values do not create a novelty', () => {
   assert.equal(createScheduleNovelty('check_in', 'invalid', ['08:00']), null);
   assert.equal(createScheduleNovelty('check_in', '08:11', []), null);
