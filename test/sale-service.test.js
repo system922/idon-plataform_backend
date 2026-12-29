@@ -301,6 +301,26 @@ test('order discounts reduce taxable amounts consistently with the POS total', a
   assert.equal(result.total, 103.5);
 });
 
+test('a one-cent discount is allocated only once across multiple products', async () => {
+  const client = createSaleMock();
+  const result = await createSale({
+    schemaName: 'tenant_test',
+    businessId: 'b1',
+    userId: 'u1',
+    cashSessionId: 'session-1',
+    discountAmount: 0.01,
+    items: [
+      { productId: 'p1', quantity: 1, unitPrice: 1, taxRate: 0, ivaAmount: 0 },
+      { productId: 'p2', quantity: 1, unitPrice: 1, taxRate: 0, ivaAmount: 0 }
+    ],
+    payments: [{ method: 'cash', amount: 1.99 }],
+    client
+  });
+
+  assert.equal(result.total, 1.99);
+  assert.equal(result.order.discount_amount, 0.01);
+});
+
 test('sale rejects discount detail that does not match the total', async () => {
   const client = createSaleMock();
   await assert.rejects(

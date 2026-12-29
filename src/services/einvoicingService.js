@@ -496,6 +496,20 @@ export async function emitInvoice(schema, opts = {}) {
     const ivaGroupsForTotal = {};  // { tasa: { base: 0, valor: 0 } }
     const sourceItems = opts.items || [];
     const waterPosDiscountMode = opts.discount_mode === 'water_pos';
+    const hasExplicitItemDiscounts = !waterPosDiscountMode &&
+      sourceItems.length > 0 &&
+      sourceItems.every(item =>
+        item.discount_amount !== undefined &&
+        Number.isFinite(Number(item.discount_amount)) &&
+        Number(item.discount_amount) >= 0
+      );
+    if (hasExplicitItemDiscounts) {
+      const itemDiscountTotal = Math.round(sourceItems.reduce((sum, item) =>
+        sum + Number(item.discount_amount), 0) * 100) / 100;
+      if (Math.abs(itemDiscountTotal - totalDescuento) > 0.005) {
+        throw new Error('El descuento por producto no coincide con el descuento total de la factura');
+      }
+    }
     let waterPosAdjustments = null;
     if (waterPosDiscountMode) {
       const itemSubtotals = sourceItems.map(item => parseFloat(item.subtotal || 0));
@@ -551,12 +565,21 @@ export async function emitInvoice(schema, opts = {}) {
     const detalleItems = sourceItems.map((item, index) => {
       const qty = parseFloat(item.qty || item.quantity || 1);
       const unitPrice = parseFloat(item.unit_price || 0);
+      const grossSubtotalItem = Math.round(parseFloat(item.subtotal || 0) * 100) / 100;
+      const explicitItemDiscount = hasExplicitItemDiscounts
+        ? Math.round(Number(item.discount_amount) * 100) / 100
+        : 0;
       const subtotalItem = waterPosDiscountMode
         ? waterPosAdjustments[index].subtotal
-        : parseFloat(item.subtotal || 0);
+        : hasExplicitItemDiscounts
+          ? Math.round(Math.max(0, grossSubtotalItem - explicitItemDiscount) * 100) / 100
+          : grossSubtotalItem;
+      const grossIvaItem = parseFloat(item.iva_amount || 0);
       const ivaItem = waterPosDiscountMode
         ? waterPosAdjustments[index].iva
-        : parseFloat(item.iva_amount || 0);
+        : hasExplicitItemDiscounts && grossSubtotalItem > 0
+          ? Math.round(grossIvaItem * (subtotalItem / grossSubtotalItem) * 100) / 100
+          : grossIvaItem;
       
       // 🔥 OBTENER LA TASA IVA DEL ITEM (puede ser 0, 5, 8, 12, 15)
       let itemIvaRate = parseFloat(item.iva_rate_pct || 0);
@@ -592,6 +615,8 @@ export async function emitInvoice(schema, opts = {}) {
       const totalGlobal = subtotalConDescuento + ivaAmountTotal + totalDescuento;
       if (waterPosDiscountMode) {
         descuentoItem = waterPosAdjustments[index].discount;
+      } else if (hasExplicitItemDiscounts) {
+        descuentoItem = explicitItemDiscount;
       } else if (totalDescuento > 0 && totalGlobal > 0) {
         const totalItem = subtotalItem + ivaItem;
         descuentoItem = totalDescuento * (totalItem / totalGlobal);
@@ -1298,6 +1323,123 @@ async function generateBarcode(text) {
   } catch { return null; }
 }
 
+function roundInvoicePdfMoney(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+export function resolveInvoicePdfItems(xmlItems, storedItemsValue, totalDiscount) {
+  const parsedStoredItems = typeof storedItemsValue === 'string'
+    ? JSON.parse(storedItemsValue)
+    : storedItemsValue;
+  const storedItems = Array.isArray(parsedStoredItems) ? parsedStoredItems : [];
+  const discount = roundInvoicePdfMoney(totalDiscount);
+  const storedSubtotals = xmlItems.map((_, index) => {
+    const value = storedItems[index]?.subtotal;
+    return value == null || value === '' ? null : Number(value);
+  });
+  const grossSubtotals = xmlItems.map((item, index) => {
+    const quantity = Number(item.cantidad) || Number(storedItems[index]?.qty ?? storedItems[index]?.quantity) || 1;
+    const unitPrice = Number(item.unitPrice) || Number(storedItems[index]?.unit_price) || 0;
+    return roundInvoicePdfMoney(quantity * unitPrice);
+  });
+  const grossSubtotalTotal = roundInvoicePdfMoney(grossSubtotals.reduce(
+    (sum, value) => sum + value,
+    0
+  ));
+  const xmlDiscountTotal = roundInvoicePdfMoney(xmlItems.reduce(
+    (sum, item) => sum + (Number(item.descuento) || 0),
+    0
+  ));
+  const hasStoredLineDiscounts = storedItems.length === xmlItems.length &&
+    storedItems.every(item =>
+      item?.discount_amount != null &&
+      Number.isFinite(Number(item.discount_amount)) &&
+      Number(item.discount_amount) >= 0
+    );
+  const storedLineDiscounts = hasStoredLineDiscounts
+    ? storedItems.map(item => roundInvoicePdfMoney(item.discount_amount))
+    : [];
+  const storedDiscountTotal = roundInvoicePdfMoney(storedLineDiscounts.reduce(
+    (sum, value) => sum + value,
+    0
+  ));
+  const storedBaseDiscounts = storedSubtotals.every(value =>
+    Number.isFinite(value)
+  )
+    ? grossSubtotals.map((gross, index) =>
+      roundInvoicePdfMoney(gross - storedSubtotals[index])
+    )
+    : [];
+  const storedBaseDiscountTotal = roundInvoicePdfMoney(storedBaseDiscounts.reduce(
+    (sum, value) => sum + value,
+    0
+  ));
+  const xmlDetailsMatch = discount > 0 &&
+    Math.abs(xmlDiscountTotal - discount) <= 0.005;
+  const storedDiscountsMatch = hasStoredLineDiscounts &&
+    Math.abs(storedDiscountTotal - discount) <= 0.005;
+  const storedNetBasesMatch = storedBaseDiscounts.length > 0 &&
+    storedBaseDiscounts.every(value => value >= 0) &&
+    Math.abs(storedBaseDiscountTotal - discount) <= 0.005;
+
+  let allocatedDiscount = 0;
+  const lastDiscountableIndex = grossSubtotals.reduce(
+    (lastIndex, subtotal, index) => subtotal > 0 ? index : lastIndex,
+    -1
+  );
+  return xmlItems.map((item, index) => {
+    const stored = storedItems[index] || {};
+    const storedTax = Number(stored.iva_amount) || 0;
+    let lineDiscount = Number(item.descuento) || 0;
+    let lineTotal = Number(item.lineTotal) || 0;
+    if (discount > 0 && !xmlDetailsMatch) {
+      if (storedDiscountsMatch) {
+        lineDiscount = storedLineDiscounts[index];
+        lineTotal = roundInvoicePdfMoney(grossSubtotals[index] - lineDiscount);
+      } else if (storedNetBasesMatch) {
+        lineDiscount = storedBaseDiscounts[index];
+        lineTotal = roundInvoicePdfMoney(storedSubtotals[index]);
+      } else {
+        lineDiscount = index === lastDiscountableIndex
+          ? roundInvoicePdfMoney(discount - allocatedDiscount)
+          : Math.min(
+            roundInvoicePdfMoney(discount - allocatedDiscount),
+            grossSubtotalTotal > 0
+              ? roundInvoicePdfMoney(
+                discount * (grossSubtotals[index] / grossSubtotalTotal)
+              )
+              : 0
+          );
+        allocatedDiscount = roundInvoicePdfMoney(allocatedDiscount + lineDiscount);
+        lineTotal = roundInvoicePdfMoney(grossSubtotals[index] - lineDiscount);
+      }
+    } else if (!(lineTotal > 0)) {
+      const storedSubtotal = storedSubtotals[index];
+      lineTotal = Number.isFinite(storedSubtotal)
+        ? storedDiscountsMatch
+          ? roundInvoicePdfMoney(grossSubtotals[index] - storedLineDiscounts[index])
+          : roundInvoicePdfMoney(storedSubtotal)
+        : grossSubtotals[index];
+    }
+
+    let ivaValue = Number(item.ivaValue) || storedTax;
+    if (!(Number(item.ivaValue) > 0) && storedTax > 0 &&
+        (storedDiscountsMatch || (!xmlDetailsMatch && !storedNetBasesMatch))) {
+      ivaValue = grossSubtotals[index] > 0
+        ? roundInvoicePdfMoney(storedTax * (lineTotal / grossSubtotals[index]))
+        : 0;
+    }
+
+    return {
+      ...item,
+      descuento: roundInvoicePdfMoney(lineDiscount),
+      lineTotal: roundInvoicePdfMoney(lineTotal),
+      ivaRate: Number(item.ivaRate) || Number(stored.iva_rate_pct ?? stored.tax_rate) || 0,
+      ivaValue,
+    };
+  });
+}
+
 // ------------------- PDF NOTA DE CRÉDITO -------------------
 // ------------------- GENERACIÓN PDF (CON DESCUENTO) -------------------
 // ------------------- GENERACIÓN PDF (CON DESCUENTO) -------------------
@@ -1335,6 +1477,7 @@ export async function generateInvoicePdf(schema, invoiceId) {
   const subtotal = d.subtotal || parseFloat(inv.subtotal || 0);
   const totalDescuento = d.totalDescuento || parseFloat(inv.discount_amount || 0);
   const total = d.total || parseFloat(inv.total || 0);
+  const pdfItems = resolveInvoicePdfItems(d.items, inv.items, totalDescuento);
 
   const FORMA_PAGO_LABELS = {
     '01': 'SIN UTILIZACIÓN DEL SISTEMA FINANCIERO',
@@ -1354,7 +1497,7 @@ export async function generateInvoicePdf(schema, invoiceId) {
   // Calcular subtotales por tasa correctamente
   const subtotalByRate = {};
   const ivaByRate = {};
-  for (const item of d.items) {
+  for (const item of pdfItems) {
     const rate = item.ivaRate;
     subtotalByRate[rate] = (subtotalByRate[rate] || 0) + item.lineTotal;
     ivaByRate[rate] = (ivaByRate[rate] || 0) + item.ivaValue;
@@ -1568,7 +1711,7 @@ export async function generateInvoicePdf(schema, invoiceId) {
     drawItemsHeader();
 
     let alt = false;
-    for (const item of d.items) {
+    for (const item of pdfItems) {
       const descripcion = item.descripcion || '';
       const descripcionWidth = W * COLS[2].w - 4;
       doc.font('Helvetica').fontSize(7);
@@ -1618,7 +1761,7 @@ export async function generateInvoicePdf(schema, invoiceId) {
       alt = !alt;
     }
     
-    if (d.items.length === 0) {
+    if (pdfItems.length === 0) {
       fill(M, y, W, 14, WHT);
       doc.fillColor(GR).fontSize(7).text('(sin ítems registrados)', M + 6, y + 3);
       y += 14;

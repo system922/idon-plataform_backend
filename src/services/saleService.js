@@ -160,26 +160,35 @@ export async function emitCreditInvoiceForSale({
 }) {
   const originalSubtotal = Math.round(items.reduce((sum, item) =>
     sum + item.quantity * item.unitPrice - item.discount, 0) * 100) / 100;
-  const invoiceItems = items.map(item => {
-    const itemSubtotal = Math.round(
-      (item.quantity * item.unitPrice - item.discount) * 100
-    ) / 100;
-    const itemDiscount = originalSubtotal > 0
-      ? Math.round(discountAmount * (itemSubtotal / originalSubtotal) * 100) / 100
-      : 0;
-    const discountedSubtotal = Math.round(
-      Math.max(0, itemSubtotal - itemDiscount) * 100
-    ) / 100;
-    const discountedTax = itemSubtotal > 0
-      ? Math.round(item.ivaAmount * (discountedSubtotal / itemSubtotal) * 100) / 100
-      : 0;
+  const itemSubtotals = items.map(item => Math.round(
+    (item.quantity * item.unitPrice - item.discount) * 100
+  ) / 100);
+  let remainingDiscount = discountAmount;
+  const lastDiscountableIndex = itemSubtotals.reduce(
+    (lastIndex, itemSubtotal, index) => itemSubtotal > 0 ? index : lastIndex,
+    -1
+  );
+  const invoiceItems = items.map((item, index) => {
+    const itemSubtotal = itemSubtotals[index];
+    const itemDiscount = itemSubtotal <= 0
+      ? 0
+      : index === lastDiscountableIndex
+        ? remainingDiscount
+        : Math.min(
+          remainingDiscount,
+          originalSubtotal > 0
+            ? Math.round(discountAmount * (itemSubtotal / originalSubtotal) * 100) / 100
+            : 0
+        );
+    remainingDiscount = Math.round((remainingDiscount - itemDiscount) * 100) / 100;
     return {
       code: item.code || 'PROD',
       description: item.productName || 'Producto',
       qty: item.quantity,
       unit_price: item.unitPrice,
-      subtotal: discountedSubtotal,
-      iva_amount: discountedTax,
+      subtotal: itemSubtotal,
+      discount_amount: itemDiscount,
+      iva_amount: item.ivaAmount,
       iva_rate_pct: item.taxRate
     };
   });
@@ -264,11 +273,27 @@ export async function createSale({
   }
   let netSubtotal = 0;
   let netTax = 0;
-  for (const item of normalizedItems) {
-    const itemSubtotal = Math.round((item.quantity * item.unitPrice - item.discount) * 100) / 100;
-    const itemDiscount = subtotal > 0
-      ? Math.round(discount * (itemSubtotal / subtotal) * 100) / 100
-      : 0;
+  let remainingDiscount = discount;
+  const itemSubtotals = normalizedItems.map(item =>
+    Math.round((item.quantity * item.unitPrice - item.discount) * 100) / 100
+  );
+  const lastDiscountableIndex = itemSubtotals.reduce(
+    (lastIndex, itemSubtotal, index) => itemSubtotal > 0 ? index : lastIndex,
+    -1
+  );
+  for (const [index, item] of normalizedItems.entries()) {
+    const itemSubtotal = itemSubtotals[index];
+    const itemDiscount = itemSubtotal <= 0
+      ? 0
+      : index === lastDiscountableIndex
+        ? remainingDiscount
+        : Math.min(
+          remainingDiscount,
+          subtotal > 0
+            ? Math.round(discount * (itemSubtotal / subtotal) * 100) / 100
+            : 0
+        );
+    remainingDiscount = Math.round((remainingDiscount - itemDiscount) * 100) / 100;
     const discountedItemSubtotal = Math.round(Math.max(0, itemSubtotal - itemDiscount) * 100) / 100;
     netSubtotal += discountedItemSubtotal;
     netTax += itemSubtotal > 0
