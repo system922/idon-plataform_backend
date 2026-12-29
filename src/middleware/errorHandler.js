@@ -9,8 +9,14 @@ export const errorHandler = (err, req, res, next) => {
     method: req.method,
   });
 
-  if (err.message.includes('duplicate key')) {
-    return res.status(409).json(errorResponse('Resource already exists', 409));
+  if (
+    err.code === '23505' ||
+    err.message?.includes('duplicate key')
+  ) {
+    return res.status(409).json(errorResponse(
+      'El recurso ya existe. Revisa los datos e intenta nuevamente.',
+      409
+    ));
   }
 
   if (err.message.includes('violates foreign key')) {

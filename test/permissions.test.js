@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   buildModuleMap,
   getFeatureActions,
@@ -73,6 +74,16 @@ test('composite products feature aliases share role actions', () => {
     hasFeatureAction(permissions, 'inventory.composite_products', 'delete'),
     false
   );
+});
+
+test('page catalog exposes supported actions and derived special actions', () => {
+  const source = fs.readFileSync(
+    new URL('../src/config/pagePermissions.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(source, /'inventory\.composite_products'/);
+  assert.match(source, /name: 'Producir', operation: 'update'/);
+  assert.match(source, /name: 'Ver composición completa', operation: 'read'/);
 });
 
 test('owner navigation includes active business features without depending on role grants', () => {

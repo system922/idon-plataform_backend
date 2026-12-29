@@ -510,6 +510,7 @@ async function createWriteoffReceivable(client, context, {
     quantity
   );
   const customer = await validateCustomer(client, context.schema, customerId);
+  if (!customer) throw createHttpError('Distributor not found', 404);
   await createReceivable({
     schemaName: context.schemaName,
     businessId: context.businessId,
@@ -2375,6 +2376,22 @@ export async function listBalances(req, res, next) {
                    AND route_balance.status IN ('open', 'settled')
                    ${branchId != null ? 'AND route_balance.branch_id = $1' : ''}
                ), 0)
+               + COALESCE((
+                 SELECT SUM(CASE
+                   WHEN m.movement_type = 'dispatch' THEN m.quantity
+                   ELSE -m.quantity
+                 END)::int
+                 FROM ${context.schema}.water_container_movements m
+                 WHERE m.customer_id = c.id
+                   AND m.container_id = wc.id
+                   AND m.route_id IS NULL
+                   AND m.sale_id IS NULL
+                   AND m.order_id IS NULL
+                   AND m.movement_type IN (
+                     'dispatch', 'return', 'lost', 'broken', 'decommissioned'
+                   )
+                   ${movementBranchClause}
+               ), 0)
                ELSE wcb.quantity
              END,
              0
@@ -2862,6 +2879,66 @@ export async function redeemDistributorBonus(req, res, next) {
   }
 }
 
+export async function listBalanceAdjustmentOptions(req, res, next) {
+  const context = getContext(req, res);
+  if (!context) return;
+  const branchId = await getReadBranchId(req, context, res);
+  if (branchId === false) return;
+  if (!branchId) {
+    return res.status(400).json(errorResponse('Select a branch for container adjustments', 400));
+  }
+
+  try {
+    const data = await runInTransaction(async client => {
+      const [customers, containers, warehouses] = await Promise.all([
+        client.query(
+          `SELECT DISTINCT c.id, c.name, c.document_number
+           FROM ${context.schema}.customers c
+           WHERE c.is_active = TRUE
+             AND (
+               EXISTS (
+                 SELECT 1
+                 FROM ${context.schema}.water_distribution_routes r
+                 WHERE r.customer_id = c.id AND r.branch_id = $1
+               )
+               OR EXISTS (
+                 SELECT 1
+                 FROM ${context.schema}.water_container_movements m
+                 WHERE m.customer_id = c.id AND m.branch_id = $1
+               )
+             )
+           ORDER BY c.name`,
+          [branchId]
+        ),
+        client.query(
+          `SELECT id, name, sku
+           FROM ${context.schema}.water_containers
+           WHERE active = TRUE
+           ORDER BY name`
+        ),
+        client.query(
+          `SELECT id, name
+           FROM ${context.schema}.warehouses
+           WHERE branch_id = $1
+             AND type = 'SUCURSAL'
+             AND active = TRUE
+           ORDER BY name`,
+          [branchId]
+        )
+      ]);
+      return {
+        branch_id: branchId,
+        customers: customers.rows,
+        containers: containers.rows,
+        warehouses: warehouses.rows
+      };
+    });
+    res.json(successResponse(data, 'Container adjustment options loaded'));
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function getCustomerBalance(req, res, next) {
   const context = getContext(req, res);
   if (!context) return;
@@ -2928,6 +3005,22 @@ export async function getCustomerBalance(req, res, next) {
                    AND route_balance.status IN ('open', 'settled')
                    ${branchId != null ? 'AND route_balance.branch_id = $2' : ''}
                ), 0)
+               + COALESCE((
+                 SELECT SUM(CASE
+                   WHEN m.movement_type = 'dispatch' THEN m.quantity
+                   ELSE -m.quantity
+                 END)::int
+                 FROM ${context.schema}.water_container_movements m
+                 WHERE m.customer_id = wcb.customer_id
+                   AND m.container_id = wcb.container_id
+                   AND m.route_id IS NULL
+                   AND m.sale_id IS NULL
+                   AND m.order_id IS NULL
+                   AND m.movement_type IN (
+                     'dispatch', 'return', 'lost', 'broken', 'decommissioned'
+                   )
+                   ${movementBranchClause}
+               ), 0)
                ELSE wcb.quantity
              END,
              0
@@ -2982,13 +3075,180 @@ export async function getCustomerBalance(req, res, next) {
          ORDER BY r.settled_at DESC NULLS LAST, r.route_date DESC, wc.name`,
         liquidationParams
       );
+      const movementParams = [customerId];
+      let movementBranchFilter = '';
+      if (branchId != null) {
+        movementParams.push(branchId);
+        movementBranchFilter = `AND m.branch_id = $${movementParams.length}`;
+      }
+      let movementContainerFilter = '';
+      if (containerId) {
+        movementParams.push(containerId);
+        movementContainerFilter = `AND m.container_id = $${movementParams.length}`;
+      }
+      const movements = await client.query(
+        `SELECT m.id, m.container_id, wc.name AS container_name,
+                m.movement_type, m.quantity, m.reason, m.observation,
+                m.created_at,
+                COALESCE(
+                  NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''),
+                  u.email,
+                  m.created_by::text,
+                  'Usuario'
+                ) AS created_by_name
+         FROM ${context.schema}.water_container_movements m
+         JOIN ${context.schema}.water_containers wc ON wc.id = m.container_id
+         LEFT JOIN public.users u ON u.id::text = m.created_by::text
+         WHERE m.customer_id = $1
+           AND m.route_id IS NULL
+           AND m.sale_id IS NULL
+           AND m.order_id IS NULL
+           AND m.movement_type IN (
+             'dispatch', 'return', 'lost', 'broken', 'decommissioned'
+           )
+           ${movementBranchFilter}
+           ${movementContainerFilter}
+         ORDER BY m.created_at DESC
+         LIMIT 200`,
+        movementParams
+      );
       return {
         balances: result.rows,
-        liquidations: liquidations.rows
+        liquidations: liquidations.rows,
+        movements: movements.rows
       };
     });
     res.json(successResponse(rows, 'Customer container balance loaded'));
   } catch (error) {
+    next(error);
+  }
+}
+
+export async function adjustDistributorBalance(req, res, next) {
+  const context = getContext(req, res);
+  if (!context) return;
+  const branchId = await getReadBranchId(req, context, res);
+  if (branchId === false) return;
+  if (!branchId) {
+    return res.status(400).json(errorResponse('Select a branch for container adjustments', 400));
+  }
+
+  const customerId = parseUuid(req.params.customerId);
+  const containerId = parsePositiveInt(req.body.containerId);
+  const warehouseId = parsePositiveInt(req.body.warehouseId);
+  const quantity = parsePositiveInt(req.body.quantity);
+  const direction = req.body.direction;
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  const observation = typeof req.body.observation === 'string'
+    ? req.body.observation.trim()
+    : '';
+  if (!customerId || !containerId || !warehouseId || !quantity ||
+      !['add', 'return'].includes(direction) ||
+      !reason || reason.length > 100 || observation.length > 1000) {
+    return res.status(400).json(errorResponse(
+      'Distributor, container, warehouse, quantity, movement type and a reason are required',
+      400
+    ));
+  }
+
+  const writeContext = { ...context, branchId };
+  try {
+    const result = await runInTransaction(async client => {
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+        [
+          context.schemaName,
+          `water-balance-adjustment:${branchId}:${customerId}:${containerId}`
+        ]
+      );
+      const { rows: customerRows } = await client.query(
+        `SELECT c.id
+         FROM ${context.schema}.customers c
+         WHERE c.id = $1
+           AND c.is_active = TRUE
+           AND (
+             EXISTS (
+               SELECT 1
+               FROM ${context.schema}.water_distribution_routes r
+               WHERE r.customer_id = c.id AND r.branch_id = $2
+             )
+             OR EXISTS (
+               SELECT 1
+               FROM ${context.schema}.water_container_movements m
+               WHERE m.customer_id = c.id AND m.branch_id = $2
+             )
+           )
+         LIMIT 1`,
+        [customerId, branchId]
+      );
+      const customer = customerRows[0];
+      if (!customer) throw createHttpError('Distributor not found', 404);
+      const container = await validateContainer(client, context.schema, containerId);
+      if (!container || !container.active) {
+        throw createHttpError('Container not found', 404);
+      }
+      await validateRouteWarehouse(client, writeContext, warehouseId);
+
+      const delta = direction === 'add' ? quantity : -quantity;
+      await changeDistributorBalance(
+        client,
+        writeContext,
+        customerId,
+        containerId,
+        delta
+      );
+      const movementType = direction === 'add' ? 'dispatch' : 'return';
+      const movementResult = await client.query(
+        `INSERT INTO ${context.schema}.water_container_movements
+           (warehouse_id, customer_id, container_id, movement_type, quantity,
+            reason, observation, created_by, branch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, movement_type, quantity, reason, observation, created_at`,
+        [
+          warehouseId,
+          customerId,
+          containerId,
+          movementType,
+          quantity,
+          reason,
+          observation || null,
+          context.userId || null,
+          branchId
+        ]
+      );
+      const movement = movementResult.rows[0];
+      await changeLinkedProductStock(
+        client,
+        writeContext,
+        containerId,
+        -delta,
+        warehouseId,
+        { id: movement.id, type: 'water_container_balance_adjustment' }
+      );
+      const { rows: balanceRows } = await client.query(
+        `SELECT quantity, guarantee_balance, updated_at
+         FROM ${context.schema}.water_customer_balances
+         WHERE customer_id = $1 AND container_id = $2`,
+        [customerId, containerId]
+      );
+      return {
+        movement: { ...movement, direction },
+        balance: balanceRows[0]
+      };
+    });
+
+    emitWaterChange(writeContext, 'water_container_balance_adjustments', 'registered', {
+      movementId: result.movement.id,
+      customerId,
+      containerId,
+      quantity,
+      direction
+    });
+    res.status(201).json(successResponse(result, 'Distributor container balance adjusted'));
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json(errorResponse(error.message, error.statusCode));
+    }
     next(error);
   }
 }

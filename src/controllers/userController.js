@@ -1,11 +1,13 @@
 import bcrypt from 'bcrypt';
 import * as userModel from '../models/User.js';
+import { query } from '../config/database.js';
 import { invalidateAllUserRefreshTokens } from '../services/authService.js';
 import { disconnectUserSockets } from '../socket.js';
 import { incrementCacheVersion } from '../utils/cacheHelper.js';
 import { runInTransaction } from '../utils/transaction.js';
 import { recordSecurityEvent } from '../services/securityEventService.js';
 import { randomUUID } from 'node:crypto';
+import { resolveBranchScope } from '../utils/branchScope.js';
 
 const navigationVersionKey = businessId => `tenant:${businessId}:nav:version`;
 const businessStatusVersionKey = businessId => `tenant:${businessId}:business-status:version`;
@@ -23,18 +25,29 @@ async function revokeUserSessions(userId, businessId) {
   disconnectUserSockets(userId, businessId);
 }
 
+async function getUserManagementScope(req, schema, dbQuery = query) {
+  return resolveBranchScope(
+    schema,
+    req.user,
+    req.branchId ?? req.user?.branchId,
+    dbQuery
+  );
+}
+
 // LISTAR USUARIOS
 export async function getUsers(req, res) {
   try {
     const schema = req.schema;
     if (!schema) return res.status(400).json({ error: 'Business context required' });
+    const scope = await getUserManagementScope(req, schema);
+    const branchIds = scope.businessWide ? null : scope.branchIds;
     const [users, branches] = await Promise.all([
-      userModel.findAllUsers(schema),
-      userModel.findAllBranches(schema),
+      userModel.findAllUsers(schema, query, branchIds),
+      userModel.findAllBranches(schema, query, branchIds),
     ]);
     res.json({ users, branches });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 }
 
@@ -46,9 +59,14 @@ export async function getUser(req, res) {
     const { id } = req.params;
     const user = await userModel.findUserById(schema, id);
     if (!user) return res.status(404).json({ error: 'No encontrado' });
+    const scope = await getUserManagementScope(req, schema);
+    if (!scope.businessWide &&
+        !await userModel.isUserWithinBranchScope(schema, id, scope.branchIds)) {
+      return res.status(404).json({ error: 'No encontrado' });
+    }
     res.json(user);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 }
 
@@ -66,6 +84,8 @@ export async function createUser(req, res) {
     const password_hash = await bcrypt.hash(password, 12);
 
     const user = await runInTransaction(async client => {
+      const dbQuery = client.query.bind(client);
+      const scope = await getUserManagementScope(req, schema, dbQuery);
       const created = await userModel.createUser(schema, {
         email,
         password_hash,
@@ -73,7 +93,19 @@ export async function createUser(req, res) {
         last_name: last_name || '',
         role_id,
         is_active: typeof is_active === 'boolean' ? is_active : true,
-      }, client.query.bind(client));
+      }, dbQuery);
+      if (!scope.businessWide) {
+        const branchIds = scope.branchId == null
+          ? scope.branchIds
+          : [scope.branchId];
+        for (const branchId of branchIds) {
+          await dbQuery(
+            `INSERT INTO "${schema}".user_branch_assignments (user_id, branch_id)
+             VALUES ($1, $2)`,
+            [created.id, branchId]
+          );
+        }
+      }
       await recordSecurityEvent({
         client,
         req,
@@ -90,7 +122,9 @@ export async function createUser(req, res) {
           targetUserId: created.id,
           oldRoleId: null,
           newRoleId: created.role_id,
-          changedFields: ['role_id', 'is_active'],
+          changedFields: scope.businessWide
+            ? ['role_id', 'is_active']
+            : ['role_id', 'is_active', 'branch_assignments'],
           actorId: req.user?.userId || req.user?.id,
           businessId: req.businessId,
         },
@@ -107,7 +141,7 @@ export async function createUser(req, res) {
     res.status(201).json({ user });
   } catch (err) {
     if (err.code === '23505') return res.status(400).json({ error: 'El correo ya existe' });
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 }
 
@@ -124,8 +158,14 @@ export async function updateUser(req, res) {
 
     const result = await runInTransaction(async client => {
       const dbQuery = client.query.bind(client);
+      const scope = await getUserManagementScope(req, schema, dbQuery);
       const previous = await userModel.findUserById(schema, id, dbQuery);
-      if (!previous) return { user: null };
+      if (!previous || (
+        !scope.businessWide &&
+        !await userModel.isUserWithinBranchScope(schema, id, scope.branchIds, dbQuery)
+      )) {
+        return { user: null };
+      }
       const user = await userModel.updateUser(schema, id, {
         first_name,
         last_name,
@@ -180,7 +220,7 @@ export async function updateUser(req, res) {
     res.json({ user });
   } catch (err) {
     console.error('Error en updateUser:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 }
 
@@ -192,8 +232,14 @@ export async function deleteUser(req, res) {
     const { id } = req.params;
     const deleted = await runInTransaction(async client => {
       const dbQuery = client.query.bind(client);
+      const scope = await getUserManagementScope(req, schema, dbQuery);
       const previous = await userModel.findUserById(schema, id, dbQuery);
-      if (!previous) return null;
+      if (!previous || (
+        !scope.businessWide &&
+        !await userModel.isUserWithinBranchScope(schema, id, scope.branchIds, dbQuery)
+      )) {
+        return null;
+      }
       const result = await userModel.deleteUser(schema, id, dbQuery);
       if (!result) return null;
       await recordSecurityEvent({
@@ -229,6 +275,6 @@ export async function deleteUser(req, res) {
     await invalidateUserCaches(req.businessId);
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 }

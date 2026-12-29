@@ -1742,16 +1742,22 @@ async function loadCashRegisterReportSessions(schema, user, from, to, requestedB
        LEFT JOIN "${schema}".cash_register_journal_participants jp
          ON jp.closing_id = c.id
         AND jp.emission_point_id = c.emission_point_id
-       WHERE jp.session_id = crs.id
+       WHERE c.session_id = crs.id
           OR (
-            jp.session_id IS NULL
-            AND c.branch_id = crs.branch_id
-            AND c.emission_point_id = crs.emission_point_id
-            AND c.closing_user_id = crs.opened_by
-            AND c.closing_date =
-              (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date
+            c.session_id IS NULL
+            AND (
+              jp.session_id = crs.id
+              OR (
+                jp.session_id IS NULL
+                AND c.branch_id = crs.branch_id
+                AND c.emission_point_id = crs.emission_point_id
+                AND c.closing_date =
+                  (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date
+              )
+            )
           )
-       ORDER BY CASE WHEN jp.session_id = crs.id THEN 0 ELSE 1 END,
+       ORDER BY CASE WHEN c.session_id = crs.id THEN 0
+                     WHEN jp.session_id = crs.id THEN 1 ELSE 2 END,
                 c.created_at DESC
        LIMIT 1
      ) closing ON TRUE

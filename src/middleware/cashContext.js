@@ -77,25 +77,6 @@ export function createCashContextMiddleware({ dbQuery = query } = {}) {
           : [userId]
       );
       if (!session.rows.length) {
-        const today = new Date().toLocaleDateString('en-CA', {
-          timeZone: 'America/Guayaquil'
-        });
-        const closedToday = await dbQuery(
-          `SELECT crs.id
-           FROM ${schema}.cash_register_sessions crs
-           WHERE crs.opened_by = $1
-             AND crs.status = 'closed'
-             AND (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date = $2::date
-           LIMIT 1`,
-          [userId, today]
-        );
-        if (closedToday.rows.length) {
-          return res.status(409).json(errorResponse(
-            'Ya registraste el cierre de caja de hoy. No puedes vender hasta mañana.',
-            409,
-            'CASH_CLOSED_TODAY'
-          ));
-        }
         return res.status(409).json(errorResponse(
           'No hay caja abierta. Debes aperturar caja antes de vender.',
           409

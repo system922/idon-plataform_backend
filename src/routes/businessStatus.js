@@ -25,6 +25,7 @@ import {
   groupNavigationRows,
   hasNavigationFeature,
 } from '../utils/navigationRows.js';
+import { getPagePermissionConfig } from '../config/pagePermissions.js';
 
 const router = express.Router();
 const NAVIGATION_CACHE_TTL_SECONDS = 600;
@@ -1342,21 +1343,27 @@ router.get('/navigation', async (req, res, next) => {
       const basePath = `/app/${mod.code}`;
 
       return featureRows.flatMap(feature => {
-        const actions = getNavigationActions(permissions, feature, ownerHasFullAccess);
+        const rawActions = getNavigationActions(permissions, feature, ownerHasFullAccess);
         if (
           extraReadFeatureCodes.includes(feature.code) &&
-          !actions.includes('read')
-        ) actions.push('read');
-        if (!actions.includes('read')) return [];
+          !rawActions.includes('read')
+        ) rawActions.push('read');
         const pageCode = feature.code === 'inventory.recipes'
           ? 'inventory.composite_products'
           : feature.code;
+        const pageConfig = getPagePermissionConfig(pageCode);
+        const actions = rawActions.filter(action =>
+          pageConfig.supportedActions.includes(action)
+        );
+        if (!actions.includes('read')) return [];
         return [{
           id: feature.id,
             code: pageCode,
           name: feature.name || feature.code,
           icon_code: feature.icon_code,
             path: `${basePath}/${pageCode}`,
+          supportedActions: pageConfig.supportedActions,
+          specialActions: pageConfig.specialActions,
           permissions: {
             canView: actions.includes('read'),
             canCreate: actions.includes('create'),

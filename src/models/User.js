@@ -3,7 +3,7 @@
 import { query } from '../config/database.js';
 
 // Listar todos los usuarios de un esquema (tenant)
-export async function findAllUsers(schema, dbQuery = query) {
+export async function findAllUsers(schema, dbQuery = query, branchIds = null) {
   const { rows } = await dbQuery(
     `SELECT
        u.id,
@@ -25,20 +25,54 @@ export async function findAllUsers(schema, dbQuery = query) {
      FROM "${schema}".users u
      LEFT JOIN "${schema}".user_branch_assignments uba ON uba.user_id = u.id
      LEFT JOIN "${schema}".branches b ON b.id = uba.branch_id
+     WHERE $1::integer[] IS NULL
+        OR (
+          EXISTS (
+            SELECT 1
+            FROM "${schema}".user_branch_assignments scoped_uba
+            WHERE scoped_uba.user_id = u.id
+              AND scoped_uba.branch_id = ANY($1::integer[])
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM "${schema}".user_branch_assignments out_of_scope_uba
+            WHERE out_of_scope_uba.user_id = u.id
+              AND NOT (out_of_scope_uba.branch_id = ANY($1::integer[]))
+          )
+        )
      GROUP BY u.id
-     ORDER BY u.created_at DESC`
+     ORDER BY u.created_at DESC`,
+    [branchIds]
   );
   return rows;
 }
 
-export async function findAllBranches(schema, dbQuery = query) {
+export async function findAllBranches(schema, dbQuery = query, branchIds = null) {
   const { rows } = await dbQuery(
     `SELECT id, code, name, address, phone, active
      FROM "${schema}".branches
      WHERE active = TRUE
-     ORDER BY name, id`
+       AND ($1::integer[] IS NULL OR id = ANY($1::integer[]))
+     ORDER BY name, id`,
+    [branchIds]
   );
   return rows;
+}
+
+export async function isUserWithinBranchScope(schema, userId, branchIds, dbQuery = query) {
+  if (!Array.isArray(branchIds) || branchIds.length === 0) return false;
+  const { rows } = await dbQuery(
+    `SELECT
+       COUNT(DISTINCT uba.branch_id)::int AS total,
+       COUNT(DISTINCT uba.branch_id) FILTER (
+         WHERE uba.branch_id = ANY($2::integer[])
+       )::int AS in_scope
+     FROM "${schema}".user_branch_assignments uba
+     WHERE uba.user_id = $1`,
+    [userId, branchIds]
+  );
+  const total = Number(rows[0]?.total || 0);
+  return total > 0 && total === Number(rows[0]?.in_scope || 0);
 }
 
 // Buscar usuario por ID en esquema

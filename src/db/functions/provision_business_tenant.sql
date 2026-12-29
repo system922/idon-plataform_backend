@@ -1780,7 +1780,7 @@ BEGIN
         created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         branch_id      INTEGER REFERENCES %I.branches(id) ON DELETE SET NULL,
         emission_point_id INTEGER REFERENCES %I.emission_points(id) ON DELETE SET NULL,
-        CONSTRAINT uq_opening_date_user UNIQUE (date, user_id)
+        session_id     UUID
       )', p_schema_name, p_schema_name, p_schema_name, p_schema_name, p_schema_name);
     EXECUTE format('CREATE INDEX IF NOT EXISTS %I_cash_register_openings_date_idx ON %I.cash_register_openings (date DESC)', p_schema_name, p_schema_name);
     v_table_count := v_table_count + 1;
@@ -1860,6 +1860,7 @@ BEGIN
         closing_user_id_legacy TEXT,
         closing_date     DATE          NOT NULL,
         closing_time     TIME          NOT NULL DEFAULT CURRENT_TIME,
+        session_id       UUID,
         journey_id       UUID          REFERENCES %I.cash_register_journals(id) ON DELETE SET NULL,
         branch_id        INTEGER       REFERENCES %I.branches(id) ON DELETE SET NULL,
         emission_point_id INTEGER      REFERENCES %I.emission_points(id) ON DELETE SET NULL,

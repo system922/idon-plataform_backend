@@ -7,6 +7,7 @@ import { runInTransaction } from '../utils/transaction.js';
 import { incrementCacheVersion } from '../utils/cacheHelper.js';
 import { disconnectUserSockets } from '../socket.js';
 import { recordSecurityEvent } from '../services/securityEventService.js';
+import { resolveBranchScope } from '../utils/branchScope.js';
 
 const navigationVersionKey = businessId => `tenant:${businessId}:nav:version`;
 const businessStatusVersionKey = businessId => `tenant:${businessId}:business-status:version`;
@@ -236,6 +237,22 @@ export async function updateUserBranches(req, res, next) {
 
   try {
     const result = await runInTransaction(async client => {
+      const dbQuery = client.query.bind(client);
+      const branchScope = await resolveBranchScope(
+        req.schemaName,
+        req.user,
+        req.branchId ?? req.user?.branchId,
+        dbQuery
+      );
+      if (
+        !branchScope.businessWide &&
+        (
+          branchIds.length === 0 ||
+          branchIds.some(branchId => !branchScope.branchIds.includes(branchId))
+        )
+      ) {
+        return { outOfScope: true };
+      }
       const { rows: memberRows } = await client.query(
         `SELECT bu.is_owner,
                 LOWER(COALESCE(pr.code, pr.name, '')) AS public_role_code
@@ -274,6 +291,22 @@ export async function updateUserBranches(req, res, next) {
       const tenantUser = tenantUserRows[0];
       if (String(tenantUser.tenant_role_name || '').toLowerCase() === 'owner') {
         return { ownerUser: true };
+      }
+
+      if (!branchScope.businessWide) {
+        const { rows: assignedBranches } = await client.query(
+          `SELECT branch_id AS "branchId"
+           FROM ${context.schema}.user_branch_assignments
+           WHERE user_id = $1`,
+          [userId]
+        );
+        const accessibleBranchIds = new Set(branchScope.branchIds.map(Number));
+        if (
+          assignedBranches.length === 0 ||
+          assignedBranches.some(row => !accessibleBranchIds.has(Number(row.branchId)))
+        ) {
+          return { outOfScope: true };
+        }
       }
 
       if (!await validateActiveBranches(client, context.schema, branchIds)) {
@@ -339,6 +372,9 @@ export async function updateUserBranches(req, res, next) {
     }
     if (result.ownerUser) {
       return res.status(400).json(errorResponse('Owner users cannot be assigned to branches', 400));
+    }
+    if (result.outOfScope) {
+      return res.status(404).json(errorResponse('Business user not found', 404));
     }
     if (result.invalidBranches) {
       return res.status(400).json(errorResponse('One or more branches are invalid or inactive', 400));

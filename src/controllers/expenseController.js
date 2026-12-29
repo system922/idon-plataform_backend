@@ -18,6 +18,29 @@ import {
   resolveOptionalBox
 } from '../services/cashCentralService.js';
 
+export const assertExpenseCashDayIsOpen = async (client, schema, expense) => {
+  if (expense.branch_id == null) return;
+
+  const { rows } = await client.query(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM "${schema}".cash_register_closing closing
+       LEFT JOIN "${schema}".cash_register_sessions session
+         ON session.id = closing.session_id
+       WHERE closing.closing_date = $1::date
+         AND COALESCE(closing.branch_id, session.branch_id) = $2
+     ) AS is_closed`,
+    [expense.date, expense.branch_id]
+  );
+  if (rows[0]?.is_closed) {
+    const error = new Error(
+      'No se puede modificar este gasto porque la jornada de caja de ese día ya está cerrada'
+    );
+    error.status = 409;
+    throw error;
+  }
+};
+
 // Listar gastos con filtros avanzados (date_from, date_to, category_id)
 export const getAllExpenses = async (req, res) => {
   try {
@@ -140,9 +163,19 @@ export const getAllExpenses = async (req, res) => {
       : `NULL::text AS authorized_by, NULL::timestamptz AS authorized_at`;
     
     let sql = `
-      SELECT e.id, e.date, e.description, e.amount, e.reference, e.created_by, e.created_at,
-             e.category_id, e.branch_id, b.name AS branch_name, b.code AS branch_code,
+      SELECT e.id, e.date, e.description, e.amount, e.reference, e.payment_method,
+             e.cash_central_box_id,
+             e.created_by, e.created_at, e.category_id, e.branch_id,
+             b.name AS branch_name, b.code AS branch_code,
              c.name as category_name,
+             EXISTS (
+               SELECT 1
+               FROM "${schema}".cash_register_closing closing
+               LEFT JOIN "${schema}".cash_register_sessions session
+                 ON session.id = closing.session_id
+               WHERE closing.closing_date = e.date
+                 AND COALESCE(closing.branch_id, session.branch_id) = e.branch_id
+             ) AS cash_day_closed,
              COALESCE(
                NULLIF(BTRIM(CONCAT_WS(' ', creator.first_name, creator.last_name)), ''),
                NULLIF(creator.email, '')
@@ -423,6 +456,7 @@ export const updateExpense = async (req, res) => {
           (text, params) => client.query(text, params)
         );
       }
+      await assertExpenseCashDayIsOpen(client, schema, previous.rows[0]);
       const branchScope = await resolveBranchScope(
         schema,
         req.user,
@@ -501,6 +535,7 @@ export const deleteExpense = async (req, res) => {
           (text, params) => client.query(text, params)
         );
       }
+      await assertExpenseCashDayIsOpen(client, schema, previous.rows[0]);
       const deleted = await client.query(
         `DELETE FROM "${schema}".expenses WHERE id = $1 RETURNING id, date, branch_id`,
         [id]

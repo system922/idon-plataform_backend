@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  createBoxBalanceHandler,
+  createBoxesHandler,
   createPaymentOptionsHandler,
+  createTransfersListHandler,
   parseManualMovementPayload,
+  parseTransferMethods,
   schemaFor,
 } from '../src/routes/treasuryRoutes.js';
 import { getBalance } from '../src/services/cashCentralService.js';
@@ -57,6 +61,143 @@ test('manual treasury movement normalizes method and validates positive amount',
       idempotencyKey: 'manual-key',
     }
   );
+});
+
+test('transfer payload accepts multiple unique payment methods and computes the total', () => {
+  assert.deepEqual(
+    parseTransferMethods({
+      methods: [
+        { paymentMethod: 'efectivo', amount: '12.50' },
+        { paymentMethod: 'transferencia', amount: '7.25' },
+      ],
+    }),
+    {
+      methods: [
+        { paymentMethod: 'cash', amount: 12.5 },
+        { paymentMethod: 'transfer', amount: 7.25 },
+      ],
+      amount: 19.75,
+    }
+  );
+  assert.deepEqual(
+    parseTransferMethods({ paymentMethod: 'cash', amount: '3.00' }),
+    {
+      methods: [{ paymentMethod: 'cash', amount: 3 }],
+      amount: 3,
+    }
+  );
+  assert.throws(
+    () => parseTransferMethods({
+      methods: [
+        { paymentMethod: 'cash', amount: 1 },
+        { paymentMethod: 'efectivo', amount: 2 },
+      ],
+    }),
+    error => error.status === 400
+  );
+});
+
+test('boxes response includes the current balance from posted movements', async () => {
+  const handler = createBoxesHandler({
+    getSchema: () => 'tenant_prueba_final',
+    dbQuery: async (sql, params) => {
+      assert.match(sql, /cash_central_movements/);
+      assert.match(sql, /SUM\(CASE WHEN direction = 'in' THEN amount ELSE -amount END\)/);
+      assert.match(sql, /status = 'posted'/);
+      assert.deepEqual(params, [null, 1]);
+      return {
+        rows: [{
+          id: '123e4567-e89b-12d3-a456-426614174003',
+          branch_id: 1,
+          scope_type: 'branch',
+          code: 'BOX-1',
+          name: 'Caja prueba',
+          opening_balance: '10.00',
+          current_balance: '25.50',
+        }],
+      };
+    },
+  });
+  const res = {
+    body: null,
+    json(body) {
+      this.body = body;
+    },
+  };
+
+  await handler({ query: {}, treasuryScope: { branchId: 1 } }, res);
+
+  assert.equal(res.body.boxes[0].current_balance, '25.50');
+});
+
+test('balance handler returns method balances for the authorized box', async () => {
+  const handler = createBoxBalanceHandler({
+    getSchema: request => {
+      request.schemaName = 'tenant_prueba_final';
+      return 'tenant_prueba_final';
+    },
+    getBalanceForBox: async ({ schemaName, boxId }) => {
+      assert.equal(schemaName, 'tenant_prueba_final');
+      assert.equal(boxId, '123e4567-e89b-12d3-a456-426614174003');
+      return {
+        totalBalance: 32.5,
+        byMethod: { cash: { balance: 20 }, transfer: { balance: 12.5 } },
+      };
+    },
+  });
+  const res = {
+    body: null,
+    json(body) {
+      this.body = body;
+    },
+  };
+
+  await handler({
+    treasuryScope: {
+      box: { id: '123e4567-e89b-12d3-a456-426614174003' },
+    },
+  }, res);
+
+  assert.equal(res.body.totalBalance, 32.5);
+  assert.equal(res.body.byMethod.transfer.balance, 12.5);
+});
+
+test('transfers list returns one transaction with its source movement methods', async () => {
+  const methods = [
+    { payment_method: 'cash', amount: '12.50' },
+    { payment_method: 'transfer', amount: '7.25' },
+  ];
+  const handler = createTransfersListHandler({
+    getSchema: () => '"tenant_prueba_final"',
+    dbQuery: async (sql, params) => {
+      assert.match(sql, /jsonb_agg/);
+      assert.match(sql, /movement\.transfer_id = t\.id/);
+      assert.match(sql, /movement\.direction = 'out'/);
+      assert.deepEqual(params, [null, null, null, null, 50, 0]);
+      return {
+        rows: [{
+          id: '123e4567-e89b-12d3-a456-426614174003',
+          amount: '19.75',
+          methods,
+        }],
+      };
+    },
+  });
+  const res = {
+    body: null,
+    json(body) {
+      this.body = body;
+    },
+  };
+
+  await handler({
+    query: { limit: '50', offset: '0' },
+    treasuryScope: { box: null, branchId: null },
+  }, res);
+
+  assert.equal(res.body.transfers.length, 1);
+  assert.equal(res.body.transfers[0].amount, '19.75');
+  assert.deepEqual(res.body.transfers[0].methods, methods);
 });
 
 test('manual treasury movement rejects invalid amount, direction, and transfer types', () => {

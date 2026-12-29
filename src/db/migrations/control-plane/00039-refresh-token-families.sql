@@ -25,9 +25,6 @@ CREATE TABLE IF NOT EXISTS public.refresh_token_families (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS refresh_token_families_one_active_per_user
-  ON public.refresh_token_families (user_id, user_source)
-  WHERE revoked = FALSE;
 
 CREATE TABLE IF NOT EXISTS public.refresh_token_history (
   token_hash TEXT PRIMARY KEY,

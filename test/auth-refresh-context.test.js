@@ -134,6 +134,17 @@ test('new device login does not revoke existing refresh families', () => {
   );
 });
 
+test('database migration removes the one-active-family-per-user index', () => {
+  const migration = fs.readFileSync(
+    new URL('../src/db/migrations/control-plane/00042-independent-refresh-token-families.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(
+    migration,
+    /DROP INDEX IF EXISTS public\.refresh_token_families_one_active_per_user/
+  );
+});
+
 test('refresh rejects a token whose branch assignment was removed without revoking the family', async t => {
   const statements = stubDatabase(t, []);
 

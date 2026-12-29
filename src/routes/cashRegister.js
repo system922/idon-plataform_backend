@@ -13,6 +13,7 @@ import { verifyCashDrawerAuthorization } from '../services/cashDrawerAuthorizati
 import { cashContextMiddleware } from '../middleware/cashContext.js';
 import {
   assertCashSessionMayOpen,
+  consolidateCashSession,
   consolidateJourney,
   getOrCreateJourney,
   bindSessionToParticipant,
@@ -638,10 +639,7 @@ router.get('/session/active', authMiddleware, businessContextMiddleware, async (
                 c.closing_date, c.remarks
          FROM "${schema}".cash_register_sessions crs
          LEFT JOIN "${schema}".cash_register_closing c
-           ON c.closing_user_id::text = crs.opened_by::text
-          AND c.branch_id = crs.branch_id
-          AND c.emission_point_id = crs.emission_point_id
-          AND c.closing_date = $2
+           ON c.session_id = crs.id
          WHERE crs.opened_by = $1
            AND crs.status = 'closed'
            AND (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date = $2::date
@@ -656,7 +654,7 @@ router.get('/session/active', authMiddleware, businessContextMiddleware, async (
       success: true,
       data: activeSession,
       closed_today: closedToday,
-      can_open: !activeSession && !closedToday
+      can_open: !activeSession
     });
   } catch (error) {
     return next(error);
@@ -723,11 +721,15 @@ router.get('/full-closing', authMiddleware, businessContextMiddleware, async (re
         AND ($4::integer IS NULL OR emission_point_id = $4)
         AND (
           $5::uuid IS NULL
-          OR EXISTS (
+          OR c.session_id = $5
+          OR (
+            c.session_id IS NULL
+            AND EXISTS (
             SELECT 1
             FROM "${schema}".cash_register_journal_participants jp
             WHERE jp.closing_id = c.id
               AND jp.session_id = $5
+            )
           )
         )
       ORDER BY created_at DESC
@@ -1169,12 +1171,18 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
       process_inventory = true
     } = req.body;
 
-    const closingDate = date || ecuadorToday();
-    const userId = req.cashSession?.opened_by || req.user?.id || req.user?.userId;
+    const closingDate = req.cashSession?.opened_at
+      ? new Date(req.cashSession.opened_at).toLocaleDateString('en-CA', {
+        timeZone: 'America/Guayaquil'
+      })
+      : date || ecuadorToday();
+    const userId = req.user?.userId || req.user?.id;
+    const sessionUserId = req.cashSession?.opened_by || userId;
     const TZ = 'America/Guayaquil';
     const openedAt = req.cashSession?.opened_at
       ? new Date(req.cashSession.opened_at)
       : null;
+    const sessionClosingAt = new Date();
     const journeyDate = openedAt && !Number.isNaN(openedAt.getTime())
       ? openedAt.toLocaleDateString('en-CA', { timeZone: TZ })
       : closingDate;
@@ -1230,10 +1238,12 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
            AND o.branch_id = $1
            AND o.emission_point_id = $2
            AND p.paid_at >= $3
+           AND p.paid_at <= $5
            ${hasPaymentSession ? 'AND p.session_id = $4' : ''}
            ${(!hasPaymentSession && hasOrderSession) ? 'AND o.session_id = $4' : ''}`,
         [branchId, emissionPointId, sessionOpenedAt,
-         (hasPaymentSession || hasOrderSession) ? req.cashSessionId : null]
+         (hasPaymentSession || hasOrderSession) ? req.cashSessionId : null,
+         sessionClosingAt]
       );
       const receivablePayments = await client.query(
         `SELECT COALESCE(SUM(rp.amount), 0) AS total,
@@ -1251,17 +1261,20 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
          WHERE ar.branch_id = $1
            AND ar.emission_point_id = $2
            AND rp.paid_at >= $3
+           AND rp.paid_at <= $5
            ${hasReceivablePaymentSession ? 'AND rp.session_id = $4' : ''}`,
         [branchId, emissionPointId, sessionOpenedAt,
-         hasReceivablePaymentSession ? req.cashSessionId : null]
+         hasReceivablePaymentSession ? req.cashSessionId : null,
+         sessionClosingAt]
       );
       const opening = await client.query(
         `SELECT COALESCE(total_efectivo,0) AS cash,
                 COALESCE(monto_banca,0) AS bank
          FROM "${schema}".cash_register_openings
-         WHERE date = $1 AND user_id = $2
+         WHERE session_id = $3
+           AND date = $1 AND user_id = $2
          ORDER BY created_at DESC LIMIT 1`,
-        [journeyDate, userId]
+          [journeyDate, sessionUserId, req.cashSessionId]
       );
       const sessionExpenses = await client.query(
         `SELECT COALESCE(SUM(amount), 0) AS total
@@ -1283,9 +1296,11 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
          FROM "${schema}".pos_orders
          WHERE branch_id = $1 AND emission_point_id = $2
            AND created_at >= $3
+           AND created_at <= $5
            ${hasOrderSession ? 'AND session_id = $4' : ''}`,
         [branchId, emissionPointId, sessionOpenedAt,
-         hasOrderSession ? req.cashSessionId : null]
+         hasOrderSession ? req.cashSessionId : null,
+         sessionClosingAt]
       );
       const initial = initialPayments.rows[0];
       const receivable = receivablePayments.rows[0];
@@ -1316,7 +1331,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
       return res.status(400).json({ error: 'User ID required' });
     }
 
-    lockKey = `lock:tenant:${req.businessId}:cash-close:${hashIdentifier(closingDate)}:${userId}`;
+    lockKey = `lock:tenant:${req.businessId}:cash-close:${req.cashSessionId}`;
     lock = await acquireLock(lockKey, 120);
     if (!lock.acquired) {
       await client.query('ROLLBACK');
@@ -1335,20 +1350,17 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
 
     const existingClose = await client.query(
       `SELECT * FROM "${schema}".cash_register_closing
-       WHERE closing_date = $1
-         AND closing_user_id = $2
-         AND branch_id = $3
-         AND emission_point_id = $4
+       WHERE session_id = $1
        LIMIT 1
        FOR UPDATE`,
-      [closingDate, userId, branchId, emissionPointId]
+      [req.cashSessionId]
     );
 
     if (existingClose.rows.length > 0) {
       await client.query('ROLLBACK');
       transactionStarted = false;
       return res.status(409).json({ 
-        error: 'Ya existe un cierre para esta caja y fecha para este usuario',
+        error: 'Ya existe un cierre para esta sesión de caja',
         closing_id: existingClose.rows[0].id,
         existingClose: existingClose.rows[0]
       });
@@ -1359,7 +1371,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
       branchId,
       journeyDate,
       emissionPointId,
-      userId
+      userId: sessionUserId
     });
 
     // 📊 FUNCIONES HELPER
@@ -1424,6 +1436,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
         diff_net,
         remarks,
         journey_id,
+        session_id,
         branch_id,
         emission_point_id,
         created_at
@@ -1438,7 +1451,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
         $17, $18, $19,
         $20, $21, $22,
         $23,
-        $24, $25, $26, NOW()
+        $24, $25, $26, $27, NOW()
       )
       RETURNING *
       `,
@@ -1471,6 +1484,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
         safe(diffNet),
         remarks || null,
         journey.id,
+        req.cashSessionId,
         branchId,
         emissionPointId
       ]
@@ -1493,7 +1507,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
            AND emission_point_id = $4
            AND opened_by = $5`,
         [parseFloat(totalCounted.toFixed(2)), remarks || null,
-         req.cashSessionId, emissionPointId, userId]
+          req.cashSessionId, emissionPointId, sessionUserId]
       );
       if (updateSession.rowCount !== 1) {
         throw new Error('No se pudo cerrar la sesión de caja abierta');
@@ -1511,7 +1525,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
          WHERE branch_id = $1 AND emission_point_id = $2
            AND opened_by = $3 AND status = 'open'
          ORDER BY opened_at DESC LIMIT 1`,
-        [branchId, emissionPointId, userId]
+        [branchId, emissionPointId, sessionUserId]
       ).then(result => result.rows[0]?.id));
 
     if (diffTotal !== 0) {
@@ -1554,7 +1568,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
       });
     }
 
-    const participantClosed = await markParticipantClosed(client, {
+    await markParticipantClosed(client, {
       schemaName: schema,
       journeyId: journey.id,
       emissionPointId,
@@ -1567,25 +1581,22 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
       }
     });
 
-    if (process_inventory !== false && participantClosed) {
-      const consolidation = await consolidateJourney(client, {
+    if (process_inventory !== false) {
+      const consolidation = await consolidateCashSession(client, {
         schemaName: schema,
-        journey,
+        sessionId,
         branchId,
         journeyDate
       });
       centralPost = consolidation.centralPost || null;
-      if (consolidation.failed) {
-        throw new Error(consolidation.error || 'La consolidación de inventario falló');
-      }
       inventoryProcessed = true;
       inventoryMovementCount = Number(consolidation.snapshot?.movements_created) || 0;
       inventoryMovements = inventoryMovementCount
         ? [{ count: inventoryMovementCount }]
         : [];
-      sourceType = consolidation.idempotent ? 'idempotent' : 'journey';
+      sourceType = consolidation.idempotent ? 'idempotent' : 'cash_session';
     } else {
-      sourceType = 'individual_close';
+      sourceType = 'not_processed';
     }
 
     await client.query(
@@ -1593,7 +1604,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
         (user_id, branch_id, table_name, action, new_values, description)
        VALUES ($1, $2, 'cash_drawer', 'c_caja', $3, $4)`,
       [
-        userId,
+        req.user?.userId || req.user?.id,
         branchId,
         JSON.stringify({
           date: closingDate,
@@ -1607,7 +1618,7 @@ router.post('/closing', authMiddleware, businessContextMiddleware, cashContextMi
           tip_counted: tipCounted,
           remarks: remarks || ''
         }),
-        `Cierre de caja completado por usuario ${userId}`
+        'Cierre de caja completado'
       ]
     );
 
@@ -2530,9 +2541,10 @@ router.get('/opening', authMiddleware, businessContextMiddleware, async (req, re
          AND user_id = $2
          AND ($3::integer IS NULL OR branch_id = $3)
          AND ($4::integer IS NULL OR emission_point_id = $4)
-       ORDER BY created_at ASC
+         AND ($5::uuid IS NULL OR session_id = $5)
+       ORDER BY created_at DESC
        LIMIT 1`,
-      [date, userId, scope.branchId, scope.emissionPointId]
+      [date, userId, scope.branchId, scope.emissionPointId, scope.sessionId]
     );
 
     if (result.rows.length === 0) {
@@ -2610,39 +2622,10 @@ router.post('/opening', authMiddleware, businessContextMiddleware, async (req, r
       return res.status(403).json({ error: 'Emission point is inactive or belongs to another branch' });
     }
 
-    const closedToday = await client.query(
-      `SELECT crs.id
-       FROM "${schema}".cash_register_sessions crs
-       WHERE crs.opened_by = $1
-         AND crs.branch_id = $2
-         AND crs.emission_point_id = $3
-         AND crs.status = 'closed'
-         AND (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date = $4::date
-       LIMIT 1`,
-      [userId, branchId, emissionPointId, date]
-    );
-    if (closedToday.rows.length) {
-      await client.query('ROLLBACK');
-      transactionStarted = false;
-      return res.status(409).json({
-        error: 'Ya registraste el cierre de caja de hoy. No puedes abrir nuevamente hasta mañana.',
-        closed_today: true
-      });
-    }
-
     await client.query(
       'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
-      [schema, `${date}:${userId}`]
+      [schema, `cash-point:${branchId}:${emissionPointId}`]
     );
-    const existing = await client.query(
-      `SELECT id FROM "${schema}".cash_register_openings WHERE date = $1 AND user_id = $2 LIMIT 1`,
-      [date, userId]
-    );
-    if (existing.rows.length > 0) {
-      await client.query('ROLLBACK');
-      transactionStarted = false;
-      return res.status(409).json({ error: 'Ya existe una apertura de caja para hoy para este usuario' });
-    }
 
     const journey = await getOrCreateJourney(client, {
       schemaName: schema,
@@ -2706,18 +2689,25 @@ router.post('/opening', authMiddleware, businessContextMiddleware, async (req, r
     );
 
     // --- Nueva sesión de caja vinculada a la jornada ---
+    let session = null;
     if (branchId && emissionPointId) {
       const sessionResult = await client.query(
         `INSERT INTO "${schema}".cash_register_sessions
          (journey_id, branch_id, emission_point_id, opened_by, status, opening_amount, opening_note)
          VALUES ($1, $2, $3, $4, 'open', $5, $6)
-         RETURNING id, journey_id, branch_id, emission_point_id, opened_by`,
+         RETURNING id, journey_id, branch_id, emission_point_id, opened_by, opened_at`,
         [journey.id, branchId, emissionPointId, userId, parseFloat(totalInicial.toFixed(2)), observaciones]
       );
-      const session = sessionResult.rows[0];
+      session = sessionResult.rows[0];
       if (!session) {
         throw new Error('No se pudo crear la sesión de caja');
       }
+      await client.query(
+        `UPDATE "${schema}".cash_register_openings
+         SET session_id = $1
+         WHERE id = $2`,
+        [session.id, result.rows[0].id]
+      );
       await bindSessionToParticipant(client, {
         schemaName: schema,
         journeyId: journey.id,
@@ -2755,13 +2745,13 @@ router.post('/opening', authMiddleware, businessContextMiddleware, async (req, r
           observaciones: observaciones || null,
           fecha_apertura: date
         }),
-        `Apertura de caja completada por usuario ${userId}`
+        'Apertura de caja completada'
       ]
     );
 
     await client.query('COMMIT');
     transactionStarted = false;
-    res.status(201).json(result.rows[0]);
+    res.status(201).json({ ...result.rows[0], session_id: session?.id || null });
   } catch (err) {
     if (client && transactionStarted) {
       try {
@@ -2970,7 +2960,10 @@ router.get(
                crs.opening_amount, j.status AS journey_status
         FROM "${schema}".cash_register_sessions crs
         LEFT JOIN "${schema}".cash_register_journals j ON j.id = crs.journey_id
-        WHERE crs.branch_id = o.branch_id
+        WHERE crs.id = o.session_id
+           OR (
+             o.session_id IS NULL
+             AND crs.branch_id = o.branch_id
           AND crs.emission_point_id = o.emission_point_id
           AND (
             (o.journey_id IS NOT NULL AND crs.journey_id = o.journey_id)
@@ -2979,9 +2972,11 @@ router.get(
               AND (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date = o.date
             )
           )
+           )
         ORDER BY CASE
-                   WHEN o.journey_id IS NOT NULL AND crs.journey_id = o.journey_id THEN 0
-                   ELSE 1
+                   WHEN crs.id = o.session_id THEN 0
+                   WHEN o.journey_id IS NOT NULL AND crs.journey_id = o.journey_id THEN 1
+                   ELSE 2
                  END,
                  crs.opened_at DESC
         LIMIT 1
@@ -3128,7 +3123,13 @@ router.get(
         FROM "${schema}".cash_register_sessions crs
         LEFT JOIN "${schema}".cash_register_journals j
           ON j.id = COALESCE(crs.journey_id, c.journey_id)
-        WHERE crs.branch_id = c.branch_id
+        WHERE (
+            c.session_id IS NOT NULL
+            AND crs.id = c.session_id
+          )
+          OR (
+            c.session_id IS NULL
+            AND crs.branch_id = c.branch_id
           AND crs.emission_point_id = c.emission_point_id
           AND (
             (jp.session_id IS NOT NULL AND crs.id = jp.session_id)
@@ -3142,7 +3143,12 @@ router.get(
                 (c.closing_date + c.closing_time) AT TIME ZONE 'America/Guayaquil'
             )
           )
-        ORDER BY CASE WHEN crs.id = jp.session_id THEN 0 ELSE 1 END,
+          )
+        ORDER BY CASE
+                     WHEN crs.id = c.session_id THEN 0
+                     WHEN crs.id = jp.session_id THEN 1
+                     ELSE 2
+                   END,
                  crs.opened_at DESC
         LIMIT 1
       ) audit_session ON TRUE
@@ -3273,25 +3279,37 @@ router.get(
                   OR roster_session.status = 'closed'
              ))::int AS roster_closed
            FROM "${schema}".cash_register_journal_participants participant
-           LEFT JOIN "${schema}".cash_register_sessions roster_session
-             ON roster_session.journey_id = participant.journal_id
-            AND roster_session.emission_point_id = participant.emission_point_id
+           LEFT JOIN LATERAL (
+             SELECT rs.status
+             FROM "${schema}".cash_register_sessions rs
+             WHERE rs.journey_id = participant.journal_id
+               AND rs.emission_point_id = participant.emission_point_id
+             ORDER BY rs.opened_at DESC
+             LIMIT 1
+           ) roster_session ON TRUE
            WHERE participant.journal_id = crs.journey_id
          ) roster ON TRUE
          LEFT JOIN LATERAL (
            SELECT o.id, o.date, o.total_inicial
            FROM "${schema}".cash_register_openings o
-           WHERE (
-             crs.journey_id IS NOT NULL
-             AND o.journey_id = crs.journey_id
-             AND o.emission_point_id = crs.emission_point_id
-           ) OR (
-             o.branch_id = crs.branch_id
-             AND o.emission_point_id = crs.emission_point_id
-             AND o.user_id = crs.opened_by
-             AND o.date = (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date
+           WHERE o.session_id = crs.id
+              OR (
+                o.session_id IS NULL
+                AND (
+                  (
+                    crs.journey_id IS NOT NULL
+                    AND o.journey_id = crs.journey_id
+                    AND o.emission_point_id = crs.emission_point_id
+                  ) OR (
+                    o.branch_id = crs.branch_id
+                    AND o.emission_point_id = crs.emission_point_id
+                    AND o.user_id = crs.opened_by
+                    AND o.date = (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date
+                  )
+                )
            )
-           ORDER BY CASE WHEN o.user_id = crs.opened_by THEN 0 ELSE 1 END,
+           ORDER BY CASE WHEN o.session_id = crs.id THEN 0
+                         WHEN o.user_id = crs.opened_by THEN 1 ELSE 2 END,
                     o.created_at DESC
            LIMIT 1
          ) opening ON TRUE
@@ -3299,16 +3317,23 @@ router.get(
            SELECT c.id, c.closing_date, c.closing_time,
                   c.total_counted, c.total_system, c.diff_total
            FROM "${schema}".cash_register_closing c
-           WHERE (
-             crs.journey_id IS NOT NULL
-             AND c.journey_id = crs.journey_id
-             AND c.emission_point_id = crs.emission_point_id
-           ) OR (
-             c.branch_id = crs.branch_id
-             AND c.emission_point_id = crs.emission_point_id
-             AND c.closing_date = (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date
+           WHERE c.session_id = crs.id
+              OR (
+                c.session_id IS NULL
+                AND (
+                  (
+                    crs.journey_id IS NOT NULL
+                    AND c.journey_id = crs.journey_id
+                    AND c.emission_point_id = crs.emission_point_id
+                  ) OR (
+                    c.branch_id = crs.branch_id
+                    AND c.emission_point_id = crs.emission_point_id
+                    AND c.closing_date = (crs.opened_at AT TIME ZONE 'America/Guayaquil')::date
+                  )
+                )
            )
-           ORDER BY CASE WHEN c.id = jp.closing_id THEN 0 ELSE 1 END,
+           ORDER BY CASE WHEN c.session_id = crs.id THEN 0
+                         WHEN c.id = jp.closing_id THEN 1 ELSE 2 END,
                     c.created_at DESC
            LIMIT 1
          ) closing ON TRUE

@@ -8,6 +8,7 @@ import {
   registerMovement,
   registerTransfer,
   getBalance,
+  getMovements,
   createReconciliation,
   confirmReconciliation,
   voidMovement
@@ -144,6 +145,14 @@ function createCashCentralMock() {
             .slice(0, 1)
         };
       }
+      if (sql.includes('FROM "tenant_test".cash_central_movements') &&
+          sql.includes('WHERE transfer_id = $1')) {
+        return {
+          rows: state.movements.filter(row =>
+            row.transfer_id === params[0] && row.status === 'posted'
+          ),
+        };
+      }
       if (sql.includes('INSERT INTO "tenant_test".cash_central_movements')) {
         const row = {
           id: `movement-${state.movements.length + 1}`,
@@ -172,6 +181,25 @@ function createCashCentralMock() {
         };
         state.movements.push(row);
         return { rows: [row] };
+      }
+      if (sql.includes('FROM "tenant_test".cash_central_movements') &&
+          sql.includes('GROUP BY payment_method')) {
+        const boxMovements = state.movements.filter(row =>
+          row.box_id === params[0] && row.status === 'posted'
+        );
+        const byMethod = new Map();
+        boxMovements.forEach(row => {
+          const totals = byMethod.get(row.payment_method) || { income: 0, expense: 0 };
+          totals[row.direction === 'in' ? 'income' : 'expense'] += Number(row.amount);
+          byMethod.set(row.payment_method, totals);
+        });
+        return {
+          rows: Array.from(byMethod, ([payment_method, totals]) => ({
+            payment_method,
+            income: String(totals.income),
+            expense: String(totals.expense),
+          })),
+        };
       }
       if (sql.includes('FROM "tenant_test".cash_central_movements') &&
           sql.includes('COALESCE(SUM(CASE WHEN direction')) {
@@ -382,6 +410,81 @@ test('registerTransfer creates source/destination movements and completes transf
   assert.equal(client.state.transfers[0].destination_movement_id, result.destinationMovementId);
 });
 
+test('registerTransfer records multiple methods under one total and retries idempotently', async () => {
+  const client = createCashCentralMock();
+  client.state.movements.push({
+    id: 'existing-transfer-income',
+    box_id: 'box-1',
+    direction: 'in',
+    payment_method: 'transfer',
+    amount: '50.00',
+    status: 'posted',
+    created_at: '2026-12-24T12:00:00Z',
+  });
+  const args = {
+    schemaName: 'tenant_test',
+    sourceBoxId: 'box-1',
+    destinationBoxId: 'box-2',
+    branchId: 7,
+    methods: [
+      { paymentMethod: 'cash', amount: 25 },
+      { paymentMethod: 'transfer', amount: 10 },
+    ],
+    userId: 'user-1',
+    idempotencyKey: 'multi-method-transfer',
+  };
+
+  const first = await registerTransfer(args, client);
+  const transferMovements = client.state.movements.filter(
+    movement => movement.transfer_id === first.transferId
+  );
+  assert.equal(first.idempotent, false);
+  assert.equal(client.state.transfers[0].amount, '35');
+  assert.equal(transferMovements.length, 4);
+  assert.deepEqual(
+    transferMovements
+      .filter(movement => movement.direction === 'out')
+      .map(movement => [movement.payment_method, Number(movement.amount)]),
+    [['cash', 25], ['transfer', 10]]
+  );
+  assert.equal(first.movementIds.length, 4);
+
+  const retry = await registerTransfer({
+    ...args,
+    methods: [...args.methods].reverse(),
+  }, client);
+  assert.equal(retry.idempotent, true);
+  assert.equal(retry.transferId, first.transferId);
+  assert.equal(client.state.movements.filter(
+    movement => movement.transfer_id === first.transferId
+  ).length, 4);
+});
+
+test('registerTransfer rejects a method amount above its source balance before creating a transfer', async () => {
+  const client = createCashCentralMock();
+  client.state.movements.push({
+    id: 'existing-transfer-income',
+    box_id: 'box-1',
+    direction: 'in',
+    payment_method: 'transfer',
+    amount: '50.00',
+    status: 'posted',
+    created_at: '2026-12-24T12:00:00Z',
+  });
+
+  await assert.rejects(
+    registerTransfer({
+      schemaName: 'tenant_test',
+      sourceBoxId: 'box-1',
+      destinationBoxId: 'box-2',
+      methods: [{ paymentMethod: 'transfer', amount: 50.01 }],
+    }, client),
+    error => error.status === 409 && /disponible: 50/.test(error.message)
+  );
+  assert.equal(client.state.transfers.length, 0);
+  assert.equal(client.state.movements.length, 1);
+});
+
 test('voidMovement rejects voiding only one side of a transfer', async () => {
   const client = {
     async query(sql) {
@@ -434,6 +537,41 @@ test('getBalance calculates opening, income, expense and total', async () => {
   assert.equal(result.byMethod.cash.balance, 140);
   assert.equal(result.byMethod.card.balance, -10);
   assert.equal(result.totalBalance, 130);
+});
+
+test('getMovements includes the creator and cash-closing user display name', async () => {
+  const movement = {
+    id: 'movement-1',
+    user_id: null,
+    closing_id: 'closing-1',
+    source_type: 'cash_register_closing',
+    source_id: 'closing-1',
+    user_name: 'Ada Lovelace',
+    direction: 'in',
+    amount: '20.00',
+  };
+  const client = {
+    async query(sql) {
+      if (sql.includes('COALESCE(SUM(CASE WHEN direction')) {
+        return { rows: [{ delta: '0' }] };
+      }
+      if (sql.includes('LEFT JOIN "tenant_test".users AS u')) {
+        assert.match(sql, /CONCAT_WS\(' ', u\.first_name, u\.last_name\)/);
+        assert.match(sql, /LEFT JOIN "tenant_test"\.cash_register_closing AS closing/);
+        assert.match(sql, /closing\.closing_user_id/);
+        assert.match(sql, /LEFT JOIN public\.users AS u_public/);
+        return { rows: [movement] };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+
+  const result = await getMovements({
+    schemaName: 'tenant_test',
+    client,
+  });
+
+  assert.equal(result.movements[0].user_name, 'Ada Lovelace');
 });
 
 test('createReconciliation and confirm use method formulas', async () => {

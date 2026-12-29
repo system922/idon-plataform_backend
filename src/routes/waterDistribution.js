@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createContainer,
+  adjustDistributorBalance,
   collectRoute,
   createRoute,
   createSale,
@@ -15,6 +16,7 @@ import {
   getCustomerBalance,
   getSettings,
   listBalances,
+  listBalanceAdjustmentOptions,
   listDistributorBonuses,
   listContainers,
   listRoutes,
@@ -97,7 +99,17 @@ router.put('/containers/:id', requireFeatureAction('inventory.products', 'update
 router.delete('/containers/:id', requireFeatureAction('inventory.products', 'delete'), deactivateContainer);
 
 router.get('/balances', requireFeatureAction('accounting.receivable', 'read'), listBalances);
+router.get(
+  '/balances/adjustment-options',
+  requireFeatureAction('accounting.receivable', 'read'),
+  listBalanceAdjustmentOptions
+);
 router.get('/balances/:customerId', requireFeatureAction('accounting.receivable', 'read'), getCustomerBalance);
+router.post(
+  '/balances/:customerId/adjustment',
+  requireFeatureAction('accounting.receivable', 'update'),
+  adjustDistributorBalance
+);
 router.post('/balances/:customerId/return', requireFeatureAction('accounting.receivable', 'update'), returnContainers);
 router.post('/balances/:customerId/write-off', requireFeatureAction('accounting.receivable', 'update'), writeOffContainers);
 

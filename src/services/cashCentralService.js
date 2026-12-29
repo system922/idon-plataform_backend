@@ -557,14 +557,41 @@ export async function registerTransfer({
   sourceBoxId,
   destinationBoxId,
   branchId = null,
-  paymentMethod,
-  amount,
+  paymentMethod = null,
+  amount = null,
+  methods: requestedMethods = null,
   userId = null,
   idempotencyKey = null
 }, client = null) {
   const schema = tenantSchema(schemaName);
-  const method = normalizePaymentMethod(paymentMethod);
-  const money = toMoney(amount);
+  const methodsInput = requestedMethods == null
+    ? [{ paymentMethod, amount }]
+    : requestedMethods;
+  if (!Array.isArray(methodsInput) || !methodsInput.length ||
+      methodsInput.length > PAYMENT_METHODS.size) {
+    throw serviceError('Debe ingresar entre uno y cuatro métodos de pago', 400);
+  }
+  const seenMethods = new Set();
+  const methods = methodsInput.map(item => {
+    const method = normalizePaymentMethod(item?.paymentMethod);
+    if (seenMethods.has(method)) {
+      throw serviceError('No se puede repetir un método de pago en la transferencia', 400);
+    }
+    seenMethods.add(method);
+    return { paymentMethod: method, amount: toMoney(item?.amount) };
+  }).sort((left, right) =>
+    [...PAYMENT_METHODS].indexOf(left.paymentMethod) -
+    [...PAYMENT_METHODS].indexOf(right.paymentMethod)
+  );
+  const transferCents = methods.reduce(
+    (total, method) => total + Math.round(method.amount * 100),
+    0
+  );
+  const money = transferCents / 100;
+  const method = methods[0].paymentMethod;
+  const methodsSignature = methods.map(item =>
+    `${item.paymentMethod}:${Math.round(item.amount * 100)}`
+  ).join('|');
   if (!sourceBoxId || !destinationBoxId || sourceBoxId === destinationBoxId) {
     throw serviceError('Las cajas origen y destino deben ser diferentes', 400);
   }
@@ -585,20 +612,41 @@ export async function registerTransfer({
       );
       if (prior.rows.length) {
         const existing = prior.rows[0];
+        const existingMovementResult = await ownedClient.query(
+          `SELECT id, direction, payment_method, amount
+           FROM ${schema}.cash_central_movements
+           WHERE transfer_id = $1 AND status = 'posted'
+           ORDER BY created_at ASC, id ASC`,
+          [existing.id]
+        );
+        const existingSourceMovements = existingMovementResult.rows.filter(
+          movement => movement.direction === 'out'
+        );
+        const existingMethods = existingSourceMovements.length
+          ? existingSourceMovements.map(movement => ({
+            paymentMethod: normalizePaymentMethod(movement.payment_method),
+            amount: toMoney(movement.amount),
+          })).sort((left, right) =>
+            [...PAYMENT_METHODS].indexOf(left.paymentMethod) -
+            [...PAYMENT_METHODS].indexOf(right.paymentMethod)
+          )
+          : [{
+            paymentMethod: normalizePaymentMethod(existing.payment_method),
+            amount: toMoney(existing.amount),
+          }];
+        const existingMethodsSignature = existingMethods.map(item =>
+          `${item.paymentMethod}:${Math.round(item.amount * 100)}`
+        ).join('|');
         const payload = {
           sourceBoxId,
           destinationBoxId,
           branchId: branchId == null ? null : Number(branchId),
-          paymentMethod: method,
-          amount: money,
           userId
         };
         const comparable = {
           sourceBoxId: existing.source_box_id,
           destinationBoxId: existing.destination_box_id,
           branchId: existing.source_branch_id || existing.destination_branch_id,
-          paymentMethod: existing.payment_method,
-          amount: existing.amount,
           userId: existing.user_id
         };
         for (const [field, value] of Object.entries(payload)) {
@@ -606,11 +654,32 @@ export async function registerTransfer({
             throw serviceError('La clave de idempotencia ya fue usada con otra transferencia', 409);
           }
         }
+        if (existingMethodsSignature !== methodsSignature) {
+          throw serviceError('La clave de idempotencia ya fue usada con otra transferencia', 409);
+        }
         if (existing.status === 'completed') {
+          const sourceMovementIds = existingMovementResult.rows
+            .filter(movement => movement.direction === 'out')
+            .map(movement => movement.id);
+          const destinationMovementIds = existingMovementResult.rows
+            .filter(movement => movement.direction === 'in')
+            .map(movement => movement.id);
+          const resolvedSourceMovementIds = sourceMovementIds.length
+            ? sourceMovementIds
+            : [existing.source_movement_id].filter(Boolean);
+          const resolvedDestinationMovementIds = destinationMovementIds.length
+            ? destinationMovementIds
+            : [existing.destination_movement_id].filter(Boolean);
           return {
             transferId: existing.id,
-            sourceMovementId: existing.source_movement_id,
-            destinationMovementId: existing.destination_movement_id,
+            sourceMovementId: resolvedSourceMovementIds[0] || null,
+            destinationMovementId: resolvedDestinationMovementIds[0] || null,
+            sourceMovementIds: resolvedSourceMovementIds,
+            destinationMovementIds: resolvedDestinationMovementIds,
+            movementIds: [
+              ...resolvedSourceMovementIds,
+              ...resolvedDestinationMovementIds
+            ],
             idempotent: true
           };
         }
@@ -635,6 +704,21 @@ export async function registerTransfer({
       }
     }
 
+    for (const transferMethod of methods) {
+      const available = await getBalance({
+        schemaName,
+        boxId: sourceBoxId,
+        paymentMethod: transferMethod.paymentMethod,
+        client: ownedClient,
+      });
+      if (available.balance + 1e-8 < transferMethod.amount) {
+        throw serviceError(
+          `Saldo insuficiente en la caja de origen para ${transferMethod.paymentMethod}; disponible: ${available.balance}`,
+          409
+        );
+      }
+    }
+
     const transfer = await ownedClient.query(
       `INSERT INTO ${schema}.cash_central_transfers (
          source_box_id, destination_box_id, source_branch_id, destination_branch_id,
@@ -648,38 +732,45 @@ export async function registerTransfer({
     );
     const transferRow = transfer.rows[0];
 
-    const sourceMovement = await registerMovementInternal(ownedClient, {
-      schemaName,
-      boxId: sourceBoxId,
-      branchId: sourceBranchId,
-      direction: 'out',
-      paymentMethod: method,
-      amount: money,
-      movementType: 'transfer_out',
-      sourceType: 'cash_central_transfer',
-      sourceId: transferRow.id,
-      transferId: transferRow.id,
-      userId,
-      idempotencyKey: key
-        ? `tm:${crypto.createHash('sha256').update(`${key}:source`).digest('hex')}`
-        : null
-    });
-    const destinationMovement = await registerMovementInternal(ownedClient, {
-      schemaName,
-      boxId: destinationBoxId,
-      branchId: destinationBranchId,
-      direction: 'in',
-      paymentMethod: method,
-      amount: money,
-      movementType: 'transfer_in',
-      sourceType: 'cash_central_transfer',
-      sourceId: transferRow.id,
-      transferId: transferRow.id,
-      userId,
-      idempotencyKey: key
-        ? `tm:${crypto.createHash('sha256').update(`${key}:destination`).digest('hex')}`
-        : null
-    });
+    const sourceMovements = [];
+    const destinationMovements = [];
+    for (const transferMethod of methods) {
+      const { paymentMethod: methodForLine, amount: amountForLine } = transferMethod;
+      const sourceMovement = await registerMovementInternal(ownedClient, {
+        schemaName,
+        boxId: sourceBoxId,
+        branchId: sourceBranchId,
+        direction: 'out',
+        paymentMethod: methodForLine,
+        amount: amountForLine,
+        movementType: 'transfer_out',
+        sourceType: 'cash_central_transfer',
+        sourceId: transferRow.id,
+        transferId: transferRow.id,
+        userId,
+        idempotencyKey: key
+          ? `tm:${crypto.createHash('sha256').update(`${key}:source:${methodForLine}`).digest('hex')}`
+          : null
+      });
+      const destinationMovement = await registerMovementInternal(ownedClient, {
+        schemaName,
+        boxId: destinationBoxId,
+        branchId: destinationBranchId,
+        direction: 'in',
+        paymentMethod: methodForLine,
+        amount: amountForLine,
+        movementType: 'transfer_in',
+        sourceType: 'cash_central_transfer',
+        sourceId: transferRow.id,
+        transferId: transferRow.id,
+        userId,
+        idempotencyKey: key
+          ? `tm:${crypto.createHash('sha256').update(`${key}:destination:${methodForLine}`).digest('hex')}`
+          : null
+      });
+      sourceMovements.push(sourceMovement);
+      destinationMovements.push(destinationMovement);
+    }
 
     await ownedClient.query(
       `UPDATE ${schema}.cash_central_transfers
@@ -688,13 +779,22 @@ export async function registerTransfer({
            destination_movement_id = $2,
            completed_at = NOW()
        WHERE id = $3`,
-      [sourceMovement.movementId, destinationMovement.movementId, transferRow.id]
+      [
+        sourceMovements[0].movementId,
+        destinationMovements[0].movementId,
+        transferRow.id
+      ]
     );
 
+    const sourceMovementIds = sourceMovements.map(movement => movement.movementId);
+    const destinationMovementIds = destinationMovements.map(movement => movement.movementId);
     return {
       transferId: transferRow.id,
-      sourceMovementId: sourceMovement.movementId,
-      destinationMovementId: destinationMovement.movementId,
+      sourceMovementId: sourceMovementIds[0],
+      destinationMovementId: destinationMovementIds[0],
+      sourceMovementIds,
+      destinationMovementIds,
+      movementIds: [...sourceMovementIds, ...destinationMovementIds],
       idempotent: false
     };
   };
@@ -838,16 +938,49 @@ export async function getMovements({
     const priorDelta = Number(prior.rows[0]?.delta || 0);
 
     const result = await ownedClient.query(
-      `SELECT *
-       FROM ${schema}.cash_central_movements
-       WHERE status = 'posted'
-         AND ($1::uuid IS NULL OR box_id = $1)
-         AND ($2::integer IS NULL OR branch_id = $2)
-         AND ($3::text IS NULL OR payment_method = $3)
-         AND ($4::text IS NULL OR movement_type = $4)
-         AND ($5::timestamptz IS NULL OR created_at >= $5::timestamptz)
-         AND ($6::timestamptz IS NULL OR created_at <= $6::timestamptz)
-       ORDER BY created_at ASC, id ASC
+      `SELECT movement.*,
+              COALESCE(
+                NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''),
+                NULLIF(u.email, ''),
+                NULLIF(BTRIM(CONCAT_WS(' ', u_public.first_name, u_public.last_name)), ''),
+                NULLIF(u_public.email, '')
+              ) AS user_name
+       FROM ${schema}.cash_central_movements AS movement
+       LEFT JOIN ${schema}.cash_register_closing AS closing
+         ON closing.id::text = COALESCE(
+           movement.closing_id::text,
+           CASE
+             WHEN movement.source_type = 'cash_register_closing' THEN movement.source_id
+           END
+         )
+       LEFT JOIN ${schema}.users AS u
+         ON u.id::text = COALESCE(
+           CASE
+             WHEN movement.source_type = 'cash_register_closing'
+               THEN closing.closing_user_id::text
+           END,
+           movement.user_id::text,
+           closing.closing_user_id::text,
+           closing.closing_user_id_legacy
+         )
+       LEFT JOIN public.users AS u_public
+         ON u_public.id::text = COALESCE(
+           CASE
+             WHEN movement.source_type = 'cash_register_closing'
+               THEN closing.closing_user_id::text
+           END,
+           movement.user_id::text,
+           closing.closing_user_id::text,
+           closing.closing_user_id_legacy
+         )
+       WHERE movement.status = 'posted'
+         AND ($1::uuid IS NULL OR movement.box_id = $1)
+         AND ($2::integer IS NULL OR movement.branch_id = $2)
+         AND ($3::text IS NULL OR movement.payment_method = $3)
+         AND ($4::text IS NULL OR movement.movement_type = $4)
+         AND ($5::timestamptz IS NULL OR movement.created_at >= $5::timestamptz)
+         AND ($6::timestamptz IS NULL OR movement.created_at <= $6::timestamptz)
+       ORDER BY movement.created_at ASC, movement.id ASC
        LIMIT $7 OFFSET $8`,
       [boxId, branchId, normalizedMethod, type, from, to, safeLimit, safeOffset]
     );

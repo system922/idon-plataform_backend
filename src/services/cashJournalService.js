@@ -127,8 +127,8 @@ export async function assertCashSessionMayOpen(client, {
   );
   const journey = journeyResult.rows[0];
   if (!journey) throw journalError('Jornada no encontrada', 404);
-  if (journey.status !== 'pending') {
-    throw journalError('La jornada ya se cerró o no está disponible para abrir cajas');
+  if (journey.status === 'running') {
+    throw journalError('La consolidación de jornada está en curso');
   }
 
   const participantResult = await client.query(
@@ -141,9 +141,6 @@ export async function assertCashSessionMayOpen(client, {
   const participant = participantResult.rows[0];
   if (!participant) {
     throw journalError('El punto de emisión no pertenece al roster de esta jornada');
-  }
-  if (participant.status === 'closed') {
-    throw journalError('La caja de este punto de emisión ya se cerró en esta jornada');
   }
 
   const openSession = await client.query(
@@ -178,7 +175,6 @@ export async function bindSessionToParticipant(client, {
          updated_at = NOW()
      WHERE journal_id = $3
        AND emission_point_id = $4
-       AND status <> 'closed'
      RETURNING session_id, emission_point_id, opened_by, status`,
     [sessionId, openedBy, journeyId, emissionPointId]
   );
@@ -256,7 +252,7 @@ export async function postJourneyClosingsToCentral(client, {
   const closingsResult = await client.query(
     `SELECT c.id, c.journey_id, c.branch_id,
             c.cash_counted, c.card_counted, c.transfer_counted,
-            jp.session_id
+            COALESCE(c.session_id, jp.session_id) AS session_id
      FROM ${schema}.cash_register_closing c
      LEFT JOIN ${schema}.cash_register_journal_participants jp
        ON jp.closing_id = c.id
@@ -369,6 +365,10 @@ export async function postJourneyClosingsToCentral(client, {
           );
         }
       } catch (error) {
+        console.error('[CashJournal] No se pudo publicar el cierre en caja central', {
+          closingId: closing.id,
+          error
+        });
         failedCount += 1;
       }
     }
@@ -406,6 +406,200 @@ export async function postJourneyClosingsToCentral(client, {
     movementIds,
     postedCount,
     failedCount
+  };
+}
+
+export async function consolidateCashSession(client, {
+  schemaName,
+  sessionId,
+  branchId,
+  journeyDate
+}) {
+  const schema = quoteTenantSchema(schemaName);
+  if (!schema) throw journalError('Invalid tenant schema', 400);
+
+  const sessionResult = await client.query(
+    `SELECT id, journey_id, branch_id, emission_point_id, opened_at, closed_at
+     FROM ${schema}.cash_register_sessions
+     WHERE id = $1
+       AND branch_id = $2
+       AND status = 'closed'
+     FOR SHARE`,
+    [sessionId, branchId]
+  );
+  const session = sessionResult.rows[0];
+  if (!session) throw journalError('La sesión cerrada no está disponible para procesar inventario', 404);
+
+  const warehouseResult = await client.query(
+    `SELECT id, type
+     FROM ${schema}.warehouses
+     WHERE branch_id = $1
+       AND type IN ('SUCURSAL', 'ADICIONAL')
+       AND active = TRUE
+     ORDER BY id
+     FOR SHARE`,
+    [branchId]
+  );
+  const branchWarehouses = warehouseResult.rows.filter(row =>
+    String(row.type).toUpperCase() === 'SUCURSAL'
+  );
+  const additionalWarehouses = warehouseResult.rows.filter(row =>
+    String(row.type).toUpperCase() === 'ADICIONAL'
+  );
+  if (branchWarehouses.length > 1 ||
+      (branchWarehouses.length === 0 && additionalWarehouses.length !== 1)) {
+    throw journalError(
+      'La consolidación requiere exactamente una bodega SUCURSAL activa o una única bodega ADICIONAL activa',
+      409
+    );
+  }
+  const warehouseId = Number(branchWarehouses[0]?.id ?? additionalWarehouses[0]?.id);
+
+  const [receivablesTable, relationColumns] = await Promise.all([
+    client.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.tables
+         WHERE table_schema = $1 AND table_name = 'accounts_receivable'
+       ) AS exists`,
+      [schemaName]
+    ),
+    client.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+         WHERE table_schema = $1
+           AND table_name = 'pos_orders'
+           AND column_name = 'session_id'
+       ) AS has_session`,
+      [schemaName]
+    )
+  ]);
+  const creditCondition = receivablesTable.rows[0]?.exists
+    ? `OR (
+         o.status = 'draft'
+         AND EXISTS (
+           SELECT 1 FROM ${schema}.accounts_receivable ar
+           WHERE ar.order_number = o.order_number
+         )
+       )`
+    : '';
+  const hasSessionRelation = relationColumns.rows[0]?.has_session === true;
+  const orderSessionCondition = hasSessionRelation
+    ? `(o.session_id = $2 OR (
+         o.session_id IS NULL
+         AND o.emission_point_id = $3
+         AND o.created_at >= $4
+         AND o.created_at <= COALESCE($5::timestamptz, NOW())
+       ))`
+    : `(o.emission_point_id = $2
+        AND o.created_at >= $3
+        AND o.created_at <= COALESCE($4::timestamptz, NOW()))`;
+  const orderParams = hasSessionRelation
+    ? [
+      branchId,
+      sessionId,
+      session.emission_point_id,
+      session.opened_at,
+      session.closed_at
+    ]
+    : [
+      branchId,
+      session.emission_point_id,
+      session.opened_at,
+      session.closed_at
+    ];
+  const orders = await client.query(
+    `SELECT o.id, oi.product_id, SUM(oi.quantity)::numeric AS quantity
+     FROM ${schema}.pos_orders o
+     JOIN ${schema}.pos_order_items oi ON oi.order_id = o.id
+     WHERE o.branch_id = $1
+       AND ${orderSessionCondition}
+       AND o.inventory_processed_at IS NULL
+       AND (o.status = 'paid' ${creditCondition})
+       AND oi.product_id IS NOT NULL
+       AND (
+         o.notes IS DISTINCT FROM 'Water POS'
+         OR oi.notes IS DISTINCT FROM 'sold'
+       )
+     GROUP BY o.id, oi.product_id`,
+    orderParams
+  );
+
+  const movements = [];
+  for (const row of orders.rows) {
+    const quantity = Number(row.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw journalError(`Cantidad inválida para producto ${row.product_id}`, 409);
+    }
+    const fifoResult = await consumeFifoLots({
+      client,
+      schema: schemaName,
+      productId: row.product_id,
+      warehouseId,
+      quantity
+    });
+    const movement = await applyMovement(client, {
+      schemaName,
+      productId: row.product_id,
+      warehouseId,
+      branchId,
+      type: 'sale',
+      quantity,
+      referenceType: 'pos_order',
+      referenceId: row.id,
+      notes: `Venta de sesión de caja ${sessionId} (${journeyDate})`,
+      unitCost: fifoResult.averageCost
+    });
+    await persistInventoryMovementFifoAllocations({
+      client,
+      schema: schemaName,
+      movement: movement.movement,
+      usedLots: fifoResult.usedLots
+    });
+    movements.push(movement.movement);
+  }
+
+  const orderIds = [...new Set(orders.rows.map(row => row.id))];
+  if (orderIds.length > 0) {
+    const marked = await client.query(
+      `UPDATE ${schema}.pos_orders
+       SET inventory_processed_at = NOW()
+       WHERE id = ANY($1::uuid[])
+         AND inventory_processed_at IS NULL
+       RETURNING id`,
+      [orderIds]
+    );
+    if (marked.rowCount !== orderIds.length) {
+      throw journalError('No se pudieron marcar todas las órdenes de la sesión', 409);
+    }
+  }
+
+  let centralPost = null;
+  try {
+    centralPost = await postJourneyClosingsToCentral(client, {
+      schemaName,
+      journeyId: session.journey_id,
+      branchId
+    });
+  } catch (error) {
+    centralPost = {
+      status: 'failed',
+      boxId: null,
+      movementIds: {},
+      postedCount: 0,
+      failedCount: 1,
+      error: error.message
+    };
+  }
+
+  return {
+    idempotent: orderIds.length === 0,
+    snapshot: {
+      warehouse_id: warehouseId,
+      session_id: sessionId,
+      movements_created: movements.length,
+      order_count: orderIds.length
+    },
+    centralPost
   };
 }
 

@@ -135,6 +135,35 @@ export function parseManualMovementPayload(body, idempotencyKey = null) {
   };
 }
 
+export function parseTransferMethods(body) {
+  if (body?.methods !== undefined && !Array.isArray(body.methods)) {
+    throw httpError(400, 'methods debe ser una lista de métodos de pago');
+  }
+  const methodsInput = Array.isArray(body?.methods)
+    ? body.methods
+    : [{ paymentMethod: body?.paymentMethod, amount: body?.amount }];
+  if (!methodsInput.length || methodsInput.length > 4) {
+    throw httpError(400, 'Debe ingresar entre uno y cuatro métodos de pago');
+  }
+  const seenMethods = new Set();
+  const methods = methodsInput.map(item => {
+    const paymentMethod = normalizePaymentMethod(item?.paymentMethod);
+    if (seenMethods.has(paymentMethod)) {
+      throw httpError(400, 'No se puede repetir un método de pago en la transferencia');
+    }
+    seenMethods.add(paymentMethod);
+    return {
+      paymentMethod,
+      amount: readAmount(item?.amount),
+    };
+  });
+  const totalCents = methods.reduce(
+    (total, method) => total + Math.round(method.amount * 100),
+    0
+  );
+  return { methods, amount: totalCents / 100 };
+}
+
 function asyncRoute(handler) {
   return async (req, res, next) => {
     try {
@@ -191,8 +220,15 @@ router.get(
   '/boxes',
   requireFeatureAction('treasury.boxes', 'read'),
   requireTreasuryScope({ scopeFromRequest: true }),
-  asyncRoute(async (req, res) => {
-    const schema = await schemaFor(req);
+  asyncRoute(createBoxesHandler())
+);
+
+export function createBoxesHandler({
+  getSchema = schemaFor,
+  dbQuery = query,
+} = {}) {
+  return async (req, res) => {
+    const schema = await getSchema(req);
     const requestedScope = req.query.scope || null;
     if (requestedScope && !['business', 'branch'].includes(requestedScope)) {
       throw httpError(400, 'Scope de caja inválido');
@@ -200,13 +236,22 @@ router.get(
     if (requestedScope === 'business' && req.treasuryScope.branchId != null) {
       throw httpError(400, 'Una caja BUSINESS no se filtra por sucursal');
     }
-    const { rows } = await query(
-      `SELECT id, branch_id, scope_type, code, name, is_active,
-              opening_date, opening_balance, created_at, updated_at
-       FROM ${schema}.cash_central_boxes
-       WHERE ($1::text IS NULL OR scope_type = $1)
-         AND ($2::integer IS NULL OR branch_id = $2)
-       ORDER BY scope_type, branch_id NULLS FIRST, code`,
+    const { rows } = await dbQuery(
+      `SELECT box.id, box.branch_id, box.scope_type, box.code, box.name,
+              box.is_active, box.opening_date, box.opening_balance,
+              (box.opening_balance + COALESCE(movements.net, 0))::numeric AS current_balance,
+              box.created_at, box.updated_at
+       FROM ${schema}.cash_central_boxes AS box
+       LEFT JOIN (
+         SELECT box_id,
+                SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) AS net
+         FROM ${schema}.cash_central_movements
+         WHERE status = 'posted'
+         GROUP BY box_id
+       ) AS movements ON movements.box_id = box.id
+       WHERE ($1::text IS NULL OR box.scope_type = $1)
+         AND ($2::integer IS NULL OR box.branch_id = $2)
+       ORDER BY box.scope_type, box.branch_id NULLS FIRST, box.code`,
       [
         requestedScope,
         requestedScope === 'business'
@@ -215,8 +260,8 @@ router.get(
       ]
     );
     res.json({ boxes: rows });
-  })
-);
+  };
+}
 
 router.get(
   '/payment-options',
@@ -225,6 +270,29 @@ router.get(
   requireTreasuryScope({ scopeFromRequest: true }),
   asyncRoute(createPaymentOptionsHandler())
 );
+
+router.get(
+  '/balance',
+  requireFeatureAction('treasury.boxes', 'read'),
+  requireTreasuryScope(),
+  asyncRoute(createBoxBalanceHandler())
+);
+
+export function createBoxBalanceHandler({
+  getSchema = schemaFor,
+  getBalanceForBox = getBalance,
+} = {}) {
+  return async (req, res) => {
+    await getSchema(req);
+    const box = req.treasuryScope?.box;
+    if (!box) throw httpError(400, 'boxId es requerido');
+    const balance = await getBalanceForBox({
+      schemaName: req.schemaName,
+      boxId: box.id,
+    });
+    res.json(balance);
+  };
+}
 
 export function createPaymentOptionsHandler({
   getSchema = schemaFor,
@@ -491,8 +559,7 @@ router.post(
     if (sourceBoxId === destinationBoxId) {
       throw httpError(400, 'Las cajas origen y destino deben ser diferentes');
     }
-    const amount = readAmount(req.body?.amount);
-    const paymentMethod = normalizePaymentMethod(req.body?.paymentMethod);
+    const transfer = parseTransferMethods(req.body);
     const idempotencyKey = readIdempotencyKey(req);
     const branchId = req.body?.branchId == null
       ? null
@@ -505,17 +572,20 @@ router.post(
       sourceBoxId,
       destinationBoxId,
       branchId,
-      paymentMethod,
-      amount,
+      methods: transfer.methods,
+      amount: transfer.amount,
       userId: req.user?.userId || req.user?.id || null,
       idempotencyKey,
     });
     const schema = await schemaFor(req);
+    const movementIds = result.movementIds?.length
+      ? result.movementIds
+      : [result.sourceMovementId, result.destinationMovementId].filter(Boolean);
     const branches = await query(
       `SELECT DISTINCT branch_id
        FROM ${schema}.cash_central_movements
        WHERE id = ANY($1::uuid[]) AND branch_id IS NOT NULL`,
-      [[result.sourceMovementId, result.destinationMovementId]]
+      [movementIds]
     );
     const branchIds = branches.rows.map(row => Number(row.branch_id));
     if (!result.idempotent) {
@@ -523,6 +593,8 @@ router.post(
         transferId: result.transferId,
         sourceMovementId: result.sourceMovementId,
         destinationMovementId: result.destinationMovementId,
+        sourceMovementIds: result.sourceMovementIds || [result.sourceMovementId],
+        destinationMovementIds: result.destinationMovementIds || [result.destinationMovementId],
       });
     }
     res.status(result.idempotent ? 200 : 201).json(result);
@@ -536,8 +608,15 @@ router.get(
     cashierForbidden: true,
     unscopedBusinessRead: true,
   }),
-  asyncRoute(async (req, res) => {
-    const schema = await schemaFor(req);
+  asyncRoute(createTransfersListHandler())
+);
+
+export function createTransfersListHandler({
+  getSchema = schemaFor,
+  dbQuery = query,
+} = {}) {
+  return async (req, res) => {
+    const schema = await getSchema(req);
     const { limit, offset } = readPagination(req.query);
     const from = readDate(req.query.from, 'Fecha desde');
     const to = readDate(req.query.to, 'Fecha hasta');
@@ -547,8 +626,34 @@ router.get(
         ? null
         : Number(req.treasuryScope.box.branch_id))
       : req.treasuryScope.branchId;
-    const { rows } = await query(
-      `SELECT t.*
+    const { rows } = await dbQuery(
+      `SELECT t.*,
+              COALESCE(
+                (
+                  SELECT jsonb_agg(
+                    jsonb_build_object(
+                      'payment_method', movement.payment_method,
+                      'amount', movement.amount
+                    )
+                    ORDER BY CASE movement.payment_method
+                      WHEN 'cash' THEN 0
+                      WHEN 'card' THEN 1
+                      WHEN 'transfer' THEN 2
+                      ELSE 3
+                    END
+                  )
+                  FROM ${schema}.cash_central_movements movement
+                  WHERE movement.transfer_id = t.id
+                    AND movement.direction = 'out'
+                    AND movement.status = 'posted'
+                ),
+                jsonb_build_array(
+                  jsonb_build_object(
+                    'payment_method', t.payment_method,
+                    'amount', t.amount
+                  )
+                )
+              ) AS methods
        FROM ${schema}.cash_central_transfers t
        WHERE ($1::timestamptz IS NULL OR t.created_at >= $1::timestamptz)
          AND ($2::timestamptz IS NULL OR t.created_at <= $2::timestamptz)
@@ -559,8 +664,8 @@ router.get(
       [from, to, boxId, branchId, limit, offset]
     );
     res.json({ transfers: rows, limit, offset });
-  })
-);
+  };
+}
 
 router.get(
   '/reconciliations',

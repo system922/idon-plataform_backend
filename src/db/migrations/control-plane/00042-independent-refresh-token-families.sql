@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS public.refresh_token_families_one_active_per_user;

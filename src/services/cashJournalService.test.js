@@ -1,9 +1,91 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  assertCashSessionMayOpen,
+  consolidateCashSession,
   consolidateJourney,
   postJourneyClosingsToCentral
 } from './cashJournalService.js';
+
+test('a closed journey participant can open a new cash session after its prior session closes', async () => {
+  const statements = [];
+  const client = {
+    async query(sql) {
+      statements.push(sql);
+      if (sql.includes('FROM "tenant_test".cash_register_journals')) {
+        return { rows: [{ status: 'completed' }] };
+      }
+      if (sql.includes('FROM "tenant_test".cash_register_journal_participants')) {
+        return { rows: [{ status: 'closed' }] };
+      }
+      return { rows: [] };
+    }
+  };
+
+  await assert.doesNotReject(assertCashSessionMayOpen(client, {
+    schemaName: 'tenant_test',
+    journeyId: 'journey-1',
+    branchId: 7,
+    emissionPointId: 3
+  }));
+  assert.ok(statements.some(sql => sql.includes("status = 'open'")));
+});
+
+test('cash session inventory consolidation selects only orders attached to that session', async () => {
+  const statements = [];
+  const client = {
+    async query(sql, params = []) {
+      statements.push({ sql, params });
+      if (sql.includes('FROM "tenant_test".cash_register_sessions')) {
+        return {
+          rows: [{
+            id: 'session-1',
+            journey_id: 'journey-1',
+            branch_id: 7,
+            emission_point_id: 3,
+            opened_at: '2026-12-24T15:00:00.000Z',
+            closed_at: '2026-12-24T20:00:00.000Z'
+          }]
+        };
+      }
+      if (sql.includes('FROM "tenant_test".warehouses')) {
+        return { rows: [{ id: 2, type: 'SUCURSAL' }] };
+      }
+      if (sql.includes("table_name = 'accounts_receivable'")) {
+        return { rows: [{ exists: false }] };
+      }
+      if (sql.includes("column_name = 'session_id'")) {
+        return { rows: [{ has_session: true }] };
+      }
+      if (sql.includes('FROM "tenant_test".pos_orders o') &&
+          sql.includes('JOIN "tenant_test".pos_order_items')) {
+        return { rows: [] };
+      }
+      if (sql.includes('FROM "tenant_test".cash_register_closing c')) {
+        return { rows: [] };
+      }
+      return { rows: [], rowCount: 0 };
+    }
+  };
+
+  const result = await consolidateCashSession(client, {
+    schemaName: 'tenant_test',
+    sessionId: 'session-1',
+    branchId: 7,
+    journeyDate: '2026-12-24'
+  });
+
+  const orderQuery = statements.find(({ sql }) =>
+    sql.includes('FROM "tenant_test".pos_orders o') &&
+    sql.includes('JOIN "tenant_test".pos_order_items')
+  );
+  assert.ok(orderQuery);
+  assert.match(orderQuery.sql, /o\.session_id = \$2/);
+  assert.match(orderQuery.sql, /o\.created_at >= \$4/);
+  assert.equal(orderQuery.params[1], 'session-1');
+  assert.equal(result.snapshot.session_id, 'session-1');
+  assert.equal(result.snapshot.order_count, 0);
+});
 
 test('journey consolidation propagates FIFO shortage before recording or marking a sale', async () => {
   const statements = [];
@@ -285,19 +367,27 @@ test('journey closing posts positive methods to central box and is idempotent', 
       }
       if (sql.includes('FROM "tenant_test".cash_central_movements') &&
           sql.includes('COALESCE(SUM(CASE WHEN direction')) {
-        const method = params[1];
-        const rows = state.movements.filter(row =>
-          row.box_id === params[0] &&
-          row.status === 'posted' &&
-          row.payment_method === method
-        );
-        const income = rows
-          .filter(row => row.direction === 'in')
-          .reduce((sum, row) => sum + Number(row.amount), 0);
-        const expense = rows
-          .filter(row => row.direction === 'out')
-          .reduce((sum, row) => sum + Number(row.amount), 0);
-        return { rows: [{ income: String(income), expense: String(expense) }] };
+        const methods = new Set(state.movements
+          .filter(row => row.box_id === params[0] && row.status === 'posted')
+          .map(row => row.payment_method));
+        return {
+          rows: [...methods].map(method => {
+            const rows = state.movements.filter(row =>
+              row.box_id === params[0] &&
+              row.status === 'posted' &&
+              row.payment_method === method
+            );
+            return {
+              payment_method: method,
+              income: String(rows
+                .filter(row => row.direction === 'in')
+                .reduce((sum, row) => sum + Number(row.amount), 0)),
+              expense: String(rows
+                .filter(row => row.direction === 'out')
+                .reduce((sum, row) => sum + Number(row.amount), 0))
+            };
+          })
+        };
       }
       if (sql.includes('UPDATE "tenant_test".cash_register_closing')) {
         state.closingUpdates.push({ sql, params });

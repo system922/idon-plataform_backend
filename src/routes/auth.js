@@ -181,6 +181,13 @@ router.post('/login', async (req, res, next) => {
 
   } catch (error) {
     logger.error(`[LOGIN] Error para identidad ${hashSecurityValue(email)}:`, error.message);
+
+    if (error.code === '23505') {
+      return res.status(500).json(errorResponse(
+        'No se pudo iniciar sesión. Intenta nuevamente.',
+        500
+      ));
+    }
     
     if (
       error.code === INACTIVE_USER_CODE ||
