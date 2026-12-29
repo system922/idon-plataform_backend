@@ -15,7 +15,9 @@ function createSaleMock({
     items: [],
     payments: [],
     receivables: [],
-    collaborators: []
+    collaborators: [],
+    discounts: [],
+    orderDiscounts: []
   };
   let nextOrder = 1;
   const client = {
@@ -54,6 +56,11 @@ function createSaleMock({
       if (sql.includes('FROM "') && sql.includes('.employees')) {
         return { rows: [{ id: params[0] }] };
       }
+      if (sql.includes('FROM "') && sql.includes('.pos_discounts')) {
+        return {
+          rows: state.discounts.filter(discount => params[0].includes(discount.id))
+        };
+      }
       if (sql.includes('INSERT INTO') && sql.includes('.pos_orders')) {
         const order = {
           id: `order-${state.orders.length + 1}`,
@@ -64,12 +71,25 @@ function createSaleMock({
           subtotal: params[10],
           tax_amount: params[11],
           total: params[12],
+          discount_amount: params[14],
           created_by: params[16],
           session_id: params[17],
           journey_id: params[18]
         };
         state.orders.push(order);
         return { rows: [order] };
+      }
+      if (sql.includes('INSERT INTO') && sql.includes('.pos_order_discounts')) {
+        state.orderDiscounts.push({
+          order_id: params[0],
+          discount_id: params[1],
+          discount_name: params[2],
+          amount: params[5],
+          original_subtotal: params[6],
+          final_subtotal: params[7],
+          coupon_code: params[8]
+        });
+        return { rows: [{}] };
       }
       if (sql.includes('INSERT INTO') && sql.includes('.pos_order_items')) {
         state.items.push({
@@ -193,6 +213,114 @@ test('cash sale creates order, item and payment atomically', async () => {
     order_id: result.order.id,
     collaborator_id: 'e1'
   }]);
+});
+
+test('sale persists multiple stackable discounts on the order', async () => {
+  const client = createSaleMock();
+  const discountIds = [
+    '11111111-1111-4111-8111-111111111111',
+    '22222222-2222-4222-8222-222222222222'
+  ];
+  client.state.discounts = [
+    { id: discountIds[0], name: 'Descuento A', type: 'percentage', value: 5, stackable: true, is_active: true },
+    { id: discountIds[1], name: 'Descuento B', type: 'fixed', value: 2, stackable: true, is_active: true }
+  ];
+
+  const result = await createSale({
+    schemaName: 'tenant_test',
+    businessId: 'b1',
+    userId: 'u1',
+    cashSessionId: 'session-1',
+    discountId: discountIds[0],
+    discountAmount: 3,
+    discountsApplied: [
+      { discount_id: discountIds[0], amount: 1 },
+      { discount_id: discountIds[1], amount: 2 }
+    ],
+    items: [{ productId: 'p1', quantity: 1, unitPrice: 20, taxRate: 0, ivaAmount: 0 }],
+    payments: [{ method: 'cash', amount: 17 }],
+    client
+  });
+
+  assert.equal(result.order.discount_amount, 3);
+  assert.deepEqual(client.state.orderDiscounts.map(({ discount_name, amount }) => ({
+    discount_name,
+    amount
+  })), [
+    { discount_name: 'Descuento A', amount: 1 },
+    { discount_name: 'Descuento B', amount: 2 }
+  ]);
+});
+
+test('sale rejects multiple discounts when any of them is not stackable', async () => {
+  const client = createSaleMock();
+  const discountIds = [
+    '11111111-1111-4111-8111-111111111111',
+    '22222222-2222-4222-8222-222222222222'
+  ];
+  client.state.discounts = [
+    { id: discountIds[0], name: 'Descuento A', type: 'percentage', value: 5, stackable: true, is_active: true },
+    { id: discountIds[1], name: 'Descuento B', type: 'fixed', value: 2, stackable: false, is_active: true }
+  ];
+
+  await assert.rejects(
+    createSale({
+      schemaName: 'tenant_test',
+      businessId: 'b1',
+      userId: 'u1',
+      cashSessionId: 'session-1',
+      discountAmount: 3,
+      discountsApplied: [
+        { discount_id: discountIds[0], amount: 1 },
+        { discount_id: discountIds[1], amount: 2 }
+      ],
+      items: [{ productId: 'p1', quantity: 1, unitPrice: 20, taxRate: 0, ivaAmount: 0 }],
+      payments: [{ method: 'cash', amount: 17 }],
+      client
+    }),
+    error => error.status === 400
+  );
+  assert.equal(client.state.orders.length, 0);
+});
+
+test('order discounts reduce taxable amounts consistently with the POS total', async () => {
+  const client = createSaleMock();
+  const result = await createSale({
+    schemaName: 'tenant_test',
+    businessId: 'b1',
+    userId: 'u1',
+    cashSessionId: 'session-1',
+    discountAmount: 10,
+    items: [{ productId: 'p1', quantity: 1, unitPrice: 100, taxRate: 15, ivaAmount: 15 }],
+    payments: [{ method: 'cash', amount: 103.5 }],
+    client
+  });
+
+  assert.equal(result.subtotal, 90);
+  assert.equal(result.taxAmount, 13.5);
+  assert.equal(result.total, 103.5);
+});
+
+test('sale rejects discount detail that does not match the total', async () => {
+  const client = createSaleMock();
+  await assert.rejects(
+    createSale({
+      schemaName: 'tenant_test',
+      businessId: 'b1',
+      userId: 'u1',
+      cashSessionId: 'session-1',
+      discountAmount: 2,
+      discountsApplied: [{
+        discount_id: '11111111-1111-4111-8111-111111111111',
+        amount: 1
+      }],
+      items: [{ productId: 'p1', quantity: 1, unitPrice: 20, taxRate: 0, ivaAmount: 0 }],
+      payments: [{ method: 'cash', amount: 18 }],
+      client
+    }),
+    error => error.status === 400
+  );
+  assert.equal(client.state.orders.length, 0);
 });
 
 test('sale uses the current users open cash session for branch and emission point', async () => {

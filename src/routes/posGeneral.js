@@ -162,6 +162,7 @@ router.post('/orders', authMiddleware, cashContextMiddleware,
       notes: req.body.notes,
       discountId: req.body.discount_id,
       discountAmount: req.body.discount_amount,
+      discountsApplied: req.body.discounts_applied,
       idempotencyKey: req.get('Idempotency-Key')
     });
     if (!result.idempotent && result.receivable) {

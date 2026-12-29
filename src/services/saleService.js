@@ -5,6 +5,7 @@ import { createReceivableForSale } from './receivableService.js';
 import { emitInvoice } from './einvoicingService.js';
 
 const EPSILON = 0.005;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function saleError(message, status = 409) {
   const error = new Error(message);
@@ -21,6 +22,33 @@ function money(value, label) {
     throw saleError(`${label} debe tener máximo dos decimales`, 400);
   }
   return Math.round(number * 100) / 100;
+}
+
+function normalizeDiscountApplications(discountsApplied, totalDiscount) {
+  if (discountsApplied == null) return [];
+  if (!Array.isArray(discountsApplied)) {
+    throw saleError('La lista de descuentos aplicados no es válida', 400);
+  }
+
+  const applications = discountsApplied.map((entry, index) => {
+    const discountId = String(entry?.discount_id || '');
+    if (!uuidPattern.test(discountId)) {
+      throw saleError(`El descuento ${index + 1} no es válido`, 400);
+    }
+    return {
+      discountId,
+      amount: money(entry.amount, `El monto del descuento ${index + 1}`),
+    };
+  });
+  if (new Set(applications.map(entry => entry.discountId)).size !== applications.length) {
+    throw saleError('No puedes registrar el mismo descuento más de una vez', 400);
+  }
+  const applicationsTotal = Math.round(applications.reduce((sum, entry) =>
+    sum + entry.amount, 0) * 100) / 100;
+  if (Math.abs(applicationsTotal - totalDiscount) > EPSILON) {
+    throw saleError('El detalle de descuentos no coincide con el monto total', 400);
+  }
+  return applications;
 }
 
 function positiveQuantity(value) {
@@ -200,6 +228,7 @@ export async function createSale({
   notes = null,
   discountId = null,
   discountAmount = 0,
+  discountsApplied = null,
   idempotencyKey = null,
   deferInvoice = false,
   client = null
@@ -210,14 +239,26 @@ export async function createSale({
   const normalizedItems = normalizeItems(items);
   const subtotal = Math.round(normalizedItems.reduce((sum, item) =>
     sum + item.quantity * item.unitPrice - item.discount, 0) * 100) / 100;
-  const taxAmount = Math.round(normalizedItems.reduce((sum, item) =>
-    sum + item.ivaAmount, 0) * 100) / 100;
   const discount = money(discountAmount, 'El descuento');
+  const normalizedDiscounts = normalizeDiscountApplications(discountsApplied, discount);
   if (discount > subtotal + EPSILON) {
     throw saleError('El descuento no puede superar el subtotal', 400);
   }
-  const netSubtotal = Math.round(Math.max(0, subtotal - discount) * 100) / 100;
-  const netTax = taxAmount;
+  let netSubtotal = 0;
+  let netTax = 0;
+  for (const item of normalizedItems) {
+    const itemSubtotal = Math.round((item.quantity * item.unitPrice - item.discount) * 100) / 100;
+    const itemDiscount = subtotal > 0
+      ? Math.round(discount * (itemSubtotal / subtotal) * 100) / 100
+      : 0;
+    const discountedItemSubtotal = Math.round(Math.max(0, itemSubtotal - itemDiscount) * 100) / 100;
+    netSubtotal += discountedItemSubtotal;
+    netTax += itemSubtotal > 0
+      ? Math.round(item.ivaAmount * (discountedItemSubtotal / itemSubtotal) * 100) / 100
+      : 0;
+  }
+  netSubtotal = Math.round(netSubtotal * 100) / 100;
+  netTax = Math.round(netTax * 100) / 100;
   const total = Math.round((netSubtotal + netTax) * 100) / 100;
 
   let normalizedPayments = normalizePayments(
@@ -329,6 +370,7 @@ export async function createSale({
       creditAmount,
       dueDate: receivableDueDate,
       discount,
+      discounts: normalizedDiscounts,
       notes
     });
     const effectiveKey = idempotencyKey || `sale:auto:${payloadHash}`;
@@ -381,6 +423,29 @@ export async function createSale({
           total
         };
       }
+    }
+
+    let validatedDiscounts = [];
+    if (normalizedDiscounts.length > 0) {
+      const { rows: discountRows } = await ownedClient.query(
+        `SELECT id, name, type, value, code, stackable, is_active
+         FROM ${schema}.pos_discounts
+         WHERE id = ANY($1::uuid[])
+         FOR SHARE`,
+        [normalizedDiscounts.map(entry => entry.discountId)]
+      );
+      if (discountRows.length !== normalizedDiscounts.length ||
+          discountRows.some(row => !row.is_active)) {
+        throw saleError('Uno o más descuentos ya no están disponibles', 409);
+      }
+      if (discountRows.length > 1 && discountRows.some(row => !row.stackable)) {
+        throw saleError('Solo se pueden acumular descuentos configurados como acumulables', 400);
+      }
+      const discountsById = new Map(discountRows.map(row => [String(row.id), row]));
+      validatedDiscounts = normalizedDiscounts.map(application => ({
+        ...application,
+        discount: discountsById.get(application.discountId),
+      }));
     }
 
     if (collaboratorId != null) {
@@ -491,6 +556,27 @@ export async function createSale({
       orderInsertValues
     );
     const order = orderInsert.rows[0];
+
+    for (const application of validatedDiscounts) {
+      const appliedDiscount = application.discount;
+      await ownedClient.query(
+        `INSERT INTO ${schema}.pos_order_discounts
+           (order_id, discount_id, discount_name, discount_type, discount_value,
+            amount, original_subtotal, final_subtotal, coupon_code)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          order.id,
+          appliedDiscount.id,
+          appliedDiscount.name,
+          appliedDiscount.type,
+          appliedDiscount.value,
+          application.amount,
+          subtotal,
+          netSubtotal,
+          appliedDiscount.type === 'coupon' ? appliedDiscount.code : null,
+        ]
+      );
+    }
 
     if (collaboratorId != null) {
       await ownedClient.query(
